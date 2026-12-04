@@ -86,6 +86,21 @@ if (!['agent', 'admin'].includes(session.user.role)) {
 }
 ```
 
+### Banned (deactivated) users
+
+Better Auth's admin plugin only blocks a banned user from creating a **new** session; a session cookie issued before the ban still resolves through `auth.api.getSession`. Every place that decides "is this a valid agent session?" therefore also checks `session.user.banned` and treats a banned user exactly like a missing session, returning the same response that site already returns for one, so no caller sees a new status code:
+
+| Place | Response for a banned user |
+|-------|---------------------------|
+| `getTicketAgent()` (`lib/tickets/agent-session.ts`: ticket merge, split, links) | `null`, so the route returns its usual `401` |
+| Inline checks in `app/api/tickets/**` (ticket `GET`/`PATCH`/`DELETE`, `draft`, `drafts`, `custom-fields`, `tags`, `attachments`, `bulk`, `table-columns`) and `app/api/tags` | `401 { error: "Unauthorized." }` |
+| `requireSession()` (`lib/authz.ts`, profile page and `app/actions/profile.ts`) | redirect to `/login`, as for no session. Within it, sensitive actions need more than a session: changing the email needs the new inbox (or the current password without SMTP), and setting a first password needs a session under 24 hours old — see `docs/authentication.md` |
+| `POST /api/pusher/auth` | treated as a non-agent: `403` for `private-tickets` and `private-user-*`; ticket channels only with a valid customer token |
+
+Routes that serve both agents and customers (`PATCH /api/tickets/[id]/close` and `reopen`, `POST /api/tickets/[id]/comments`, and the ticket channels of `/api/pusher/auth`) keep their customer-token flow unchanged. Only the agent-session branch gained the check, so a banned agent no longer qualifies as an agent: with no token they get the `401` (or `403` for Pusher) a non-agent gets, and with a valid customer token they are handled as that customer, exactly as any anonymous visitor holding the token would be.
+
+**Remaining window:** `session.cookieCache.maxAge` is 60 seconds (`lib/auth.ts`), so `getSession` can serve a signed cookie blob from before the ban for up to 60 s without re-reading the database. Banning a user also deletes their sessions (`PATCH /api/users/[id]`, Orbit), which ends access once that cache expires. The cache is intentionally left on to avoid a database round trip on every request.
+
 ### Admin-Only Routes
 
 ```typescript
@@ -93,6 +108,8 @@ if (session.user.role !== 'admin') {
   return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
 }
 ```
+
+Every `/api/admin/*` handler, `GET` included, also calls `requireAdminFromRequest()` itself, on top of the proxy's admin-only rule for that prefix, so a handler stays safe if it is moved or the matcher changes (`tests/admin-api-guards.test.ts`). An agent therefore gets `403` from all of them, including `GET /api/admin/settings`, `categories`, `priorities`, `statuses`, `custom-fields`, `email-templates` and `integration-settings`. Agent-facing code does not fetch these: the agent layout receives the theme as props, and agents read ticket config through the public `GET /api/ticket-config` or server-side (`lib/ticket-config.ts`).
 
 ### Public API Routes (`app/api/v1/*`)
 
@@ -113,19 +130,31 @@ its very next request, no redeploy required.
 
 ---
 
-## Middleware
+## Proxy
 
-A Next.js middleware at `middleware.ts` enforces route protection:
+Next.js 16 renamed `middleware.ts` to `proxy.ts`. The proxy at `proxy.ts` enforces route protection for the paths in its `config.matcher`; every other path is unguarded by the proxy.
 
 | Path pattern | Guard |
 |-------------|-------|
-| `/submit`, `/ticket/*`, `/my-tickets` | Public — no redirect |
-| `/login` | Redirect to `/dashboard` if session exists |
-| `/dashboard/*`, `/tickets/*` | Redirect to `/login` if no session or wrong role |
-| `/admin/*` | Redirect to `/dashboard` if not admin |
-| `/orbit/*` | Redirect to `/dashboard` if not admin |
+| `/submit`, `/ticket/*`, `/my-tickets` | Not matched — public |
+| `/dashboard/*`, `/tickets/*`, `/settings/*`, `/canned-responses/*` | Redirect to `/login` if no session or not an agent/admin |
+| `/admin/*`, `/orbit/*` | Same, plus redirect to `/tickets` if not admin |
+| `/api/admin/*` | `401` without a session, `403` if not admin |
+| Other matched `/api/*` (`stats`, `agents`, `users`, `account`, `notifications`, `canned-responses`, `customers`) | `401` without a session, `403` if not agent/admin |
 
-Middleware only handles redirects — it does not enforce data access. All data-level checks are in the API routes.
+A banned user is treated as signed out (redirect to `/login`, or `403` on API paths).
+
+The proxy only handles access to routes — it does not enforce data access. All data-level checks are in the API routes.
+
+### Identity headers
+
+For matched paths the proxy **overwrites** `x-user-id`, `x-user-name`, `x-user-email` and `x-user-role` from the validated session, so any value the client sent is discarded. `getSessionUserFromRequest()`, `requireAgentFromRequest()` and `requireAdminFromRequest()` in `lib/authz.ts` read those headers and are therefore only safe in route handlers on proxy-matched paths. `x-user-name` and `x-user-email` are percent-encoded by the proxy (`encodeIdentityHeader()` in `lib/identity-headers.ts`) and decoded by `getSessionUserFromRequest()`, because `Headers.set()` throws on characters above U+00FF and on newlines, which would otherwise return a 500 for any user whose name is, say, "张伟" or contains an emoji. A value that is not valid percent-encoding is returned unchanged. Routes outside the matcher (for example `/api/tickets/*`, which customers also use) must not use them; they check the session directly (see `getTicketAgent()` in `lib/tickets/agent-session.ts`).
+
+Layouts, pages and server actions use `getSessionUser()`, `requireAgent()` and `requireAdmin()` from `lib/authz.ts`. These do **not** trust the headers: they validate the session with `auth.api.getSession()` (cached for the request, served from Better Auth's cookie cache) and treat a banned user as signed out. That matters because server actions are reachable with client-chosen headers, and a page outside the matcher would otherwise believe forged `x-user-*` values.
+
+### Orbit
+
+`/orbit/*` (platform admin) is admin-only. It is guarded twice: the proxy matches it and redirects non-admins, and `app/(orbit)/layout.tsx` plus the Orbit server actions in `app/actions/orbit-users.ts` call `requireAdmin()`. Banning a user from Orbit also deletes that user's sessions, as `PATCH /api/users/[id]` does.
 
 ---
 

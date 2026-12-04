@@ -48,7 +48,7 @@ Edit `.env` and set at minimum:
 
 | Variable | Required | Notes |
 |---|---|---|
-| `APP_SECRET` | Yes | Random string, **32+ characters**. Generate with `openssl rand -hex 32`. |
+| `APP_SECRET` | Yes | Random string, **32+ characters**. Generate with `openssl rand -hex 32`. Docket refuses to start with the sample value from `.env.example`. See [authentication.md](./authentication.md#appsecret). |
 | `NEXT_PUBLIC_APP_URL` | Yes | The public URL this instance will be reached at, e.g. `https://support.yourco.com`. No trailing slash. |
 | `DATABASE_URL` | Only for Option B | Already pre-filled to match the bundled Postgres for Option A — leave as-is. |
 
@@ -142,6 +142,51 @@ Sign in at `https://<your-domain>/login`.
 The `app` container only `expose`s port 3000 (not published to the host).
 Put Nginx or Caddy in front for TLS termination and proxy to `:3000`, then
 point `NEXT_PUBLIC_APP_URL` in `.env` at the final public HTTPS URL.
+
+### 6.1 Client IP addresses and rate limits
+
+Rate limits on the customer routes (ticket form, comment, close, reopen,
+my-tickets) and on sign-in are keyed by the visitor's IP address. There is
+nothing to configure: Docket works out the address itself.
+
+- **Behind a reverse proxy** (nginx, Caddy, Traefik, or the one built into
+  Dokploy or Coolify) on the same machine or on a private or Docker network,
+  Docket trusts the proxy automatically. It reads `X-Forwarded-For` from the
+  right, skips your own proxies, and takes the first address that is not one of
+  them. Whatever the visitor put on the left of that header is never used. Your
+  proxy must send `X-Forwarded-For`, which the standard ones do.
+- **Direct access** (port 3000 reachable without a proxy) uses the address that
+  actually connected. `X-Forwarded-For` is ignored, so a visitor cannot choose
+  their own address.
+- `X-Real-IP` is ignored: some proxies set it, others leave a client-supplied
+  value in place.
+
+This works because the app is started by `server.mjs` (`pnpm start`, or the
+Docker image), which records the real connecting address on every request. If
+you start it with plain `next start` instead, Docket cannot see that address: in
+production it logs a warning and every visitor shares one rate-limit bucket.
+
+Known limitations:
+
+- **Rootless Docker, Docker Desktop, or IPv6 published ports** (through
+  docker-proxy): connections from the internet can appear to come from Docker's
+  own private gateway address. Docket then treats the connection as coming from
+  a trusted proxy and reads `X-Forwarded-For`, which a direct visitor controls.
+  In these setups do not publish port 3000 to the internet. Bind it to the
+  machine only (`127.0.0.1:3000:3000`), or use `expose` and let your proxy reach
+  it over the Docker network.
+- **Behind a CDN such as Cloudflare**, all visitors may share the CDN's
+  address, because that is the address that connects to you. The address cannot
+  be spoofed; it is only shared, so one heavy user can use up the allowance for
+  everyone. The per-account limits (per email on sign-in, magic link and
+  password reset; per user on the email-change password check) still apply.
+- Better Auth's own limiter and the session IP shown on the profile page use
+  the same address; `app/api/auth/[...all]/route.ts` hands it over in a private
+  header it always overwrites.
+- The counters live in Postgres (`rate_limit_hits`), so limits survive restarts
+  and are shared by every replica.
+
+### 6.2 Changing the public URL
 
 If you change `NEXT_PUBLIC_APP_URL` after the first build, you must rebuild
 (not just restart) for it to take effect:

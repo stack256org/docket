@@ -13,6 +13,7 @@ import {
   getTicketPriorities,
   getTicketStatuses,
 } from "@/lib/ticket-config";
+import { isAssignableAgent } from "@/lib/tickets/assignee";
 import {
   deleteTicketsWithMergedShells,
   MERGED_TICKET_CHANGE_MESSAGE,
@@ -26,7 +27,7 @@ import {
 
 async function requireAgentSession(request: NextRequest) {
   const session = await auth.api.getSession({ headers: request.headers });
-  if (!session?.user) {
+  if (!session?.user || session.user.banned) {
     return null;
   }
   if (session.user.role !== "agent" && session.user.role !== "admin") {
@@ -126,6 +127,17 @@ export async function PATCH(
     .limit(1);
   if (!customer) {
     return NextResponse.json({ error: "Not found." }, { status: 404 });
+  }
+
+  // An assignee that isn't an active agent or admin is refused before anything
+  // is written, so a rejected request leaves the ticket untouched. Unassigning
+  // (null) and re-sending the current assignee need no check.
+  if (
+    typeof body.assignedAgentId === "string" &&
+    body.assignedAgentId !== ticket.assignedAgentId &&
+    !(await isAssignableAgent(body.assignedAgentId))
+  ) {
+    return NextResponse.json({ error: "Invalid agent." }, { status: 400 });
   }
 
   const actorId = session.user.id;
@@ -332,7 +344,11 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const session = await auth.api.getSession({ headers: request.headers });
-  if (!session?.user || session.user.role !== ADMIN_ROLE) {
+  if (
+    !session?.user ||
+    session.user.banned ||
+    session.user.role !== ADMIN_ROLE
+  ) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   }
 

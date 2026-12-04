@@ -1,17 +1,22 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { APIError, createAuthMiddleware } from "better-auth/api";
+import { createAuthMiddleware } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
 import { admin } from "better-auth/plugins/admin";
 import { magicLink } from "better-auth/plugins/magic-link";
 import * as schema from "@/db/schema";
 import { audit } from "@/lib/audit";
+import { AUTH_BACKGROUND_TASKS } from "@/lib/auth-background";
+import { enforceAuthPolicy } from "@/lib/auth-policy";
+import { authRateLimitStorage } from "@/lib/auth-rate-limit-storage";
+import { AUTH_ADVANCED_IP_OPTIONS } from "@/lib/client-ip";
 import { db } from "@/lib/db";
 import { enqueueEmail } from "@/lib/email";
 import { magicLinkTemplate } from "@/lib/email/templates/magic-link";
 import { resetPasswordTemplate } from "@/lib/email/templates/reset-password";
 import { env } from "@/lib/env";
 import { getGoogleOAuthSettings } from "@/lib/integration-settings";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { getEmailBranding, getPlatformSettings } from "@/lib/settings";
 
 // Resolved once per process into the betterAuth() singleton, since Better Auth
@@ -46,6 +51,11 @@ export const auth = betterAuth({
     // must work as a zero-dependency bootstrap path (see scripts/create-admin.ts).
     requireEmailVerification: false,
     minPasswordLength: 8,
+    // A reset (emailed link, or the profile "Set a password" flow) ends every
+    // session of that user, so a thief holding an old cookie is signed out when
+    // the owner resets the password. The reset page signs the user straight back
+    // in with the new password, so they stay signed in on that device.
+    revokeSessionsOnPasswordReset: true,
     sendResetPassword: async ({ user, url }) => {
       const { html, text } = await resetPasswordTemplate({
         email: user.email,
@@ -85,6 +95,17 @@ export const auth = betterAuth({
       allowImpersonatingAdmins: false,
     }),
     magicLink({
+      // Only a hash of the token is written to `verification`, so a database
+      // read or backup does not yield a working sign-in link. Deliberately a
+      // plugin option, not the global `verification.storeIdentifier`: the
+      // reset-password and email-change tokens are written and looked up as
+      // raw identifiers by lib/password-setup-token.ts,
+      // app/actions/reset-password.ts and lib/email-change.ts. Nothing in
+      // Docket reads magic-link rows itself.
+      storeToken: "hashed",
+      // Unlike sendResetPassword, this needs no background task: the plugin
+      // never looks the user up and calls this for every address, known or
+      // not, so response time does not reveal who has an account.
       sendMagicLink: async ({ email, url }) => {
         const { html, text } = await magicLinkTemplate({
           email,
@@ -120,51 +141,28 @@ export const auth = betterAuth({
       maxAge: 60,
     },
   },
+  // Better Auth's per-IP limiter (on in production only, its default) and the
+  // session `ip_address` read the client IP from a private header that
+  // app/api/auth/[...all]/route.ts sets from lib/client-ip.ts and always
+  // overwrites — never from a client-controlled X-Forwarded-For. Its
+  // default rules are kept; the counters live in Postgres so they survive a
+  // restart and are shared by every replica.
+  // `backgroundTasks` makes the reset email (render, queue, audit) run after
+  // the response, so its time is not paid only when the account exists.
+  advanced: {
+    ...AUTH_ADVANCED_IP_OPTIONS,
+    backgroundTasks: AUTH_BACKGROUND_TASKS,
+  },
+  rateLimit: { customStorage: authRateLimitStorage },
   hooks: {
-    // Enforce the admin-configured sign-in method toggles server-side — not
-    // just hiding the button in the UI — so a disabled method can't be used
-    // by posting directly to the API.
-    before: createAuthMiddleware(async (ctx) => {
-      const isPasswordSignIn = ctx.path === "/sign-in/email";
-      const isMagicLinkRequest = ctx.path === "/sign-in/magic-link";
-      const isSocialSignIn = ctx.path === "/sign-in/social";
-      const isPasswordReset =
-        ctx.path === "/request-password-reset" ||
-        ctx.path === "/reset-password";
-      if (
-        !(
-          isPasswordSignIn ||
-          isMagicLinkRequest ||
-          isSocialSignIn ||
-          isPasswordReset
-        )
-      ) {
-        return;
-      }
-
-      const settings = await getPlatformSettings();
-      if (isPasswordSignIn && !settings.passwordLoginEnabled) {
-        throw new APIError("FORBIDDEN", {
-          message: "Password sign-in is disabled.",
-        });
-      }
-      if (isMagicLinkRequest && !settings.magicLinkEnabled) {
-        throw new APIError("FORBIDDEN", {
-          message: "Magic link sign-in is disabled.",
-        });
-      }
-      if (isSocialSignIn && !settings.googleLoginEnabled) {
-        throw new APIError("FORBIDDEN", {
-          message: "Google sign-in is disabled.",
-        });
-      }
-      // Nothing to reset into if password login itself is off.
-      if (isPasswordReset && !settings.passwordLoginEnabled) {
-        throw new APIError("FORBIDDEN", {
-          message: "Password sign-in is disabled.",
-        });
-      }
-    }),
+    // Refuse HTTP sign-up, enforce the admin-configured sign-in method toggles
+    // server-side — not just hiding the button in the UI — so a disabled
+    // method can't be used by posting directly to the API, and cap sign-in,
+    // magic-link and reset requests per email. The rules live in
+    // lib/auth-policy.ts so they can be tested in isolation.
+    before: createAuthMiddleware((ctx) =>
+      enforceAuthPolicy(ctx, getPlatformSettings, checkRateLimit)
+    ),
   },
   databaseHooks: {
     user: {

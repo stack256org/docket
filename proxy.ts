@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { ADMIN_ROLE, AGENT_ROLE } from "@/config/platform";
 import { auth } from "@/lib/auth";
+import { encodeIdentityHeader } from "@/lib/identity-headers";
 
 // You cannot special-case RSC requests here: Next strips the whole
 // FLIGHT_HEADERS set and the `_rsc` param before invoking middleware, so a
@@ -43,6 +44,7 @@ export async function proxy(request: NextRequest) {
   // Admin-only routes
   if (
     (request.nextUrl.pathname.startsWith("/admin") ||
+      request.nextUrl.pathname.startsWith("/orbit") ||
       request.nextUrl.pathname.startsWith("/api/admin")) &&
     !isAdmin
   ) {
@@ -63,8 +65,11 @@ export async function proxy(request: NextRequest) {
   // Inject user info and pathname into request headers for layouts and API routes
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set("x-user-id", id);
-  requestHeaders.set("x-user-name", name ?? "");
-  requestHeaders.set("x-user-email", email);
+  // Percent-encoded: Headers.set() throws on characters above U+00FF and on
+  // newlines, which would 500 every route for a user named "张伟" or with an
+  // emoji. getSessionUserFromRequest() decodes them.
+  requestHeaders.set("x-user-name", encodeIdentityHeader(name ?? ""));
+  requestHeaders.set("x-user-email", encodeIdentityHeader(email));
   requestHeaders.set("x-user-role", userRole);
   requestHeaders.set("x-pathname", request.nextUrl.pathname);
 
@@ -77,6 +82,7 @@ export const config = {
     "/settings/:path*",
     "/tickets/:path*",
     "/admin/:path*",
+    "/orbit/:path*",
     "/canned-responses/:path*",
     "/api/admin/:path*",
     "/api/stats/:path*",

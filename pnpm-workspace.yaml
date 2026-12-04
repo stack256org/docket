@@ -12,22 +12,11 @@ allowBuilds:
   "@embedded-postgres/linux-ppc64": true
   "@embedded-postgres/windows-x64": true
   vue-demi: false
-minimumReleaseAgeExclude:
-  - '@types/node@25.9.3'
-  - '@types/react@19.2.17'
-  - '@types/react-dom@19.2.3'
-  - react@19.2.7
-  - react-dom@19.2.7
-  - next@16.2.9
-  - react-email@6.6.0
-  - ultracite@7.8.3
-  - '@better-auth/core@1.6.18'
-  - '@better-auth/drizzle-adapter@1.6.18'
-  - '@better-auth/kysely-adapter@1.6.18'
-  - '@better-auth/memory-adapter@1.6.18'
-  - '@better-auth/mongo-adapter@1.6.18'
-  - '@better-auth/prisma-adapter@1.6.18'
-  - '@better-auth/telemetry@1.6.18'
-  - better-auth@1.6.18
-  - tsx@4.22.4
-  - concurrently@10.0.3
+# Security pins for dependencies whose parent hard-pins a vulnerable version.
+# Every other advisory in this tree was cleared by re-resolving inside the
+# parent's declared range (lockfile only), so it needs no override.
+overrides:
+  # drizzle-kit's deprecated @esbuild-kit/core-utils pins esbuild ~0.18.20
+  # (GHSA-67mh-4wv8-2f99, dev-server CORS only). It only uses transform(), which
+  # is unchanged in 0.25; matches the esbuild drizzle-kit itself depends on.
+  '@esbuild-kit/core-utils>esbuild': 0.25.12

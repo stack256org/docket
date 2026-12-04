@@ -175,7 +175,7 @@ curl -o .env https://raw.githubusercontent.com/stack256org/docket/main/.env.dock
 
 | Setting | What to put |
 |---------|-------------|
-| `APP_SECRET` | 32 or more random characters. `openssl rand -base64 36` generates one. |
+| `APP_SECRET` | 32 or more random characters. `openssl rand -base64 36` generates one. Do not leave the sample value from `.env.docker.example`: Docket refuses to start with it. |
 | `NEXT_PUBLIC_APP_URL` | The web address people will use, for example `https://support.yourco.com`. Keep `http://localhost:3000` while trying it out. |
 
 **3. Start it.**
@@ -221,7 +221,7 @@ sent. That is enough to try the whole product before setting up SMTP.
 
 For local development without Docker.
 
-**You will need:** Node.js 22 or newer, pnpm 11 or newer, and PostgreSQL 16 or newer. If
+**You will need:** Node.js 22 or newer (the Docker image and CI use 26), pnpm 11 or newer, and PostgreSQL 16 or newer. If
 you would rather not install Postgres, `pnpm db:local` starts a bundled one.
 
 ```bash
@@ -260,7 +260,7 @@ a magic-link-only account instead.
 
 ## Settings
 
-Only three settings are environment variables — everything else (email, sign-in,
+Only three settings are required environment variables — everything else (email, sign-in,
 notifications, file storage) can be set from inside the app instead: the setup wizard's
 skippable "Integrations" step, or **Admin → Integrations** afterward. Prefer env vars
 anyway (CI, a secrets manager, Kubernetes)? Every one below still works exactly as
@@ -273,8 +273,13 @@ The full annotated list is in [`.env.example`](.env.example) and
 | Variable | What it is |
 |----------|------------|
 | `DATABASE_URL` | PostgreSQL connection string |
-| `APP_SECRET` | Random secret used to sign sessions. 32 characters minimum. |
+| `APP_SECRET` | Random secret used to sign sessions and customer links and to encrypt stored integration secrets. 32 characters minimum; Docket refuses to start with the sample value from `.env.example` and warns below 32. Changing it later signs everyone out, invalidates existing ticket links and makes saved integration secrets unreadable until re-entered. |
 | `NEXT_PUBLIC_APP_URL` | The public web address of your install, for example `https://support.yourco.com`. Every email link is built from it. |
+
+**Reverse proxy (optional)**
+
+| Variable | What it is |
+|----------|------------|
 
 **Email (optional)**
 
@@ -356,15 +361,15 @@ docker compose up -d
 Pin a version in production, because `latest` moves with every release:
 
 ```bash
-IMAGE_TAG=0.9.0 docker compose up -d
+IMAGE_TAG=0.10.0 docker compose up -d
 ```
 
-Available tags are `latest`, the `0` / `0.9` / `0.9.0` ladder, `main` (rebuilt on
+Available tags are `latest`, the `0` / `0.10` / `0.10.0` ladder, `main` (rebuilt on
 every change, expect rough edges), and a fixed `sha-<short>` per build. Each carries builds
 for both Intel and ARM machines:
 
 ```bash
-docker pull ghcr.io/stack256org/docket:0.9.0
+docker pull ghcr.io/stack256org/docket:0.10.0
 ```
 <!-- END GENERATED: image-tags -->
 
@@ -504,7 +509,8 @@ service and a one-off **migrate** step, not just the web process.
 
 ### A plain server
 
-1. Install Node.js 22, PostgreSQL 16 and pnpm.
+1. Install Node.js 26 (22 also works), PostgreSQL 16 and pnpm. The official Node.js 25+
+   Linux binaries need `libatomic` (the `libatomic1` package on Debian and Ubuntu).
 2. Clone the repository, run `pnpm install`, and set up `.env`.
 3. Build and prepare it:
    ```bash
