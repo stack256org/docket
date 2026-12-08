@@ -245,6 +245,28 @@ export async function GET(request: NextRequest) {
           },
         },
       },
+      {
+        name: "Change Customer Email",
+        request: {
+          description:
+            "Tell Docket a customer changed their email. Renames the customer, or merges them into the customer that already has `to` (a merge cannot be undone: the swapped call answers 400). `from` stays an alias, so the customer's tickets are still found by it.",
+          method: "POST",
+          header: [{ key: "Content-Type", value: "application/json" }],
+          body: {
+            mode: "raw",
+            raw: JSON.stringify(
+              { from: "old@example.com", to: "new@example.com" },
+              null,
+              2
+            ),
+          },
+          url: {
+            raw: "{{base_url}}/api/v1/customers/change-email",
+            host: ["{{base_url}}"],
+            path: ["api", "v1", "customers", "change-email"],
+          },
+        },
+      },
     ],
   };
 

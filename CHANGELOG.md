@@ -7,6 +7,23 @@ Notable changes to Docket. The format follows
 Docket is below 1.0.0, so a minor version bump can still contain a breaking change.
 Anything needing manual work on upgrade is called out under **Upgrade notes**.
 
+## [0.11.0] - 2026-12-08
+
+### Added
+
+- **`POST /api/v1/customers/change-email` keeps a customer's tickets when they change their email.** An integrating backend sends `from` and `to` once the change has happened on its side. If `to` is not a customer yet, the customer is renamed (`renamed`). If `to` already belongs to a customer, the tickets of the `from` customer move to that customer and the `from` customer is removed (`merged`). Calling it again with the same body is safe and answers `already`, and `none` means nobody has `from`. Calling it with `from` and `to` swapped undoes a rename. A merge cannot be split, so the swapped call after a merge is refused with `400` ("This change can't be undone.") and changes nothing. Both addresses are trimmed and lower-cased, and are limited to 254 characters. The writes run in one transaction and are limited to 60 per minute per key. The change appends a line to the customer's note (on a merge, the removed customer's own note goes under it, so nothing is lost) and adds a **Customer Email Changed** entry to the audit log with the API key that made it.
+- **Old addresses keep resolving to the same customer.** The former address is stored in a new `customer_aliases` table, which also records whether it came from a rename or a merge. `findOrCreateCustomer` looks an alias up before it creates a customer, so a ticket submitted from an old address lands on the existing customer instead of creating a duplicate. `GET /api/v1/tickets?email=` lists the customer's tickets for an old address too.
+- **Any active API key may call the endpoint, like every other `/api/v1` route.** There is no per-key permission for it. The Postman collection and the generated OpenAPI document describe the endpoint, and `docs/api.md` has the full reference, including what happens when `to` is a former address of another customer.
+
+### Changed
+
+- **The confirmation email for a new ticket goes to the customer's current email when the address typed on the form is an old one.**
+- **`/my-tickets` and the emailed My tickets link still match the customer's exact current email.** An old address does not get a My tickets link and has to use the current one. `POST /api/tickets/mine/send` behaves the same way.
+
+### Upgrade notes
+
+- **Migrations 0019, 0020 and 0021 must run before the new version serves traffic.** 0019 creates the `customer_aliases` table, and 0020 adds its `kind` column (default `rename`). 0020 also adds an `api_keys` column that 0021 drops again, so a database that goes through all three ends with no change to `api_keys`. No existing row changes. The default `DOCKET_ROLE=all` and the compose `migrate` step apply them on start. If you set `DOCKET_RUN_MIGRATIONS=false` or run `DOCKET_ROLE=app` on its own, run `DOCKET_ROLE=migrate` (or `pnpm db:migrate`) first. Until 0019 and 0020 have run, the lookup that reads `customer_aliases` fails: the first ticket from an address that is not a customer yet, `GET /api/v1/tickets?email=` for such an address, and the new endpoint all answer an error. Tickets from existing customers, and API key requests in general, do not depend on the migrations.
+
 ## [0.10.0] - 2026-12-03
 
 ### Security
@@ -431,7 +448,8 @@ Replying by email, satisfaction ratings after a request is closed, a spreadsheet
 of the request list itself, one-click deploy buttons, and attachments and webhooks in the
 public API. See the Roadmap in the README.
 
-[Unreleased]: https://github.com/stack256org/docket/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/stack256org/docket/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/stack256org/docket/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/stack256org/docket/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/stack256org/docket/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/stack256org/docket/compare/v0.7.0...v0.8.0

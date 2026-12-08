@@ -24,6 +24,20 @@ customers
 └── updated_at    timestamp with time zone NOT NULL DEFAULT NOW()
 ```
 
+### `customer_aliases`
+
+A customer's former email addresses, written by `POST /api/v1/customers/change-email` (`lib/customer-email-change.ts`) when a customer is renamed or merged. `findCustomerByEmail()` in `lib/customers.ts` looks a customer up by current email first and then by alias, and `findOrCreateCustomer()` and `GET /api/v1/tickets?email=` use it, so an old address still reaches the same tickets and never creates a duplicate customer. An address is never both a customer's email and an alias. `kind` says how the alias came to be: only an alias made by a `rename` can be undone by the swapped call; after a `merge` (including the aliases the merged customer already had) the swapped call is refused, so it never renames the surviving customer.
+
+```
+customer_aliases
+├── id            text PK (cuid2)
+├── email         text NOT NULL UNIQUE (lowercased)
+├── customer_id   text NOT NULL → customers.id (CASCADE on delete)
+├── kind          text NOT NULL DEFAULT 'rename'   ← 'rename' | 'merge'
+├── created_at    timestamp with time zone NOT NULL DEFAULT NOW()
+└── updated_at    timestamp with time zone NOT NULL DEFAULT NOW()
+```
+
 ### `user` (managed by Better Auth)
 
 Stores agents and admins only. Customers are not users — see `customers` above.
@@ -492,6 +506,7 @@ These already exist in the base schema and do not need to be created:
 db/schema/
 ├── auth.ts            ← user, session, account, verification (Better Auth managed)
 ├── customers.ts       ← customers
+├── customer-aliases.ts ← customer_aliases
 ├── tickets.ts         ← tickets, ticket_comments, ticket_attachments, ticket_activity
 ├── ticket-config.ts   ← ticket_statuses, ticket_categories, ticket_priorities
 ├── tags.ts            ← tags, ticket_tags

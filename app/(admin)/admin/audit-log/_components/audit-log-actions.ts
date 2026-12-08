@@ -54,6 +54,7 @@ export const AUDIT_ACTIONS: { label: string; value: string }[] = [
   { label: "Platform Settings Updated", value: "settings.updated" },
   { label: "API Key Created", value: "api_key.created" },
   { label: "API Key Revoked", value: "api_key.revoked" },
+  { label: "Customer Email Changed", value: "customer.email_changed" },
 ];
 
 const AUDIT_ACTION_LABEL_MAP: Record<string, string> = Object.fromEntries(

@@ -37,7 +37,8 @@ A missing, invalid, or revoked key gets a `401`.
 
 Per API key: **100 ticket creations/min** (`POST /tickets`), **60
 replies/min** (`POST /tickets/:id/comments`), **60 status changes/min**
-(`PATCH /tickets/:id/status`). Read-only endpoints (`GET /config`,
+(`PATCH /tickets/:id/status`), **60 email changes/min**
+(`POST /customers/change-email`). Read-only endpoints (`GET /config`,
 `GET /tickets`, `GET /tickets/:id`, `GET /tickets/:id/comments`,
 `GET /tickets/:id/attachments/:attachmentId`) aren't rate-limited. A `429`
 means you've hit a write limit — back off and retry after a moment.
@@ -45,8 +46,7 @@ means you've hit a write limit — back off and retry after a moment.
 ## Errors
 
 Every error response is `{ "error": "<message>" }` with an appropriate HTTP
-status (`400` validation, `401` auth, `404` not found, `429` rate limited,
-`500` server error).
+status (`400` validation, `401` auth, `403` forbidden, `404` not found, `429` rate limited, `500` server error).
 
 ---
 
@@ -465,7 +465,81 @@ curl "https://support.example.com/api/v1/tickets?email=jane@example.com&page=1&p
 integer, or `per_page` isn't an integer between 1 and 100. Matches on an
 exact, case-sensitive equality against the email the ticket was created
 with (same as everywhere else in the app) — an empty `tickets` array just
-means no match, not an error.
+means no match, not an error. A customer's former address (see
+`POST /api/v1/customers/change-email` below) matches too: it lists that
+customer's tickets.
+
+## `POST /api/v1/customers/change-email`
+
+Tell Docket that a customer changed their email, so their tickets follow
+them. Send it from your backend once the change has happened on your side.
+
+Any active key may call it, like every other endpoint here.
+
+```bash
+curl -X POST https://support.example.com/api/v1/customers/change-email \
+  -H "Authorization: Bearer dk_live_xxxxxxxxxxxxxxxxxxxxxxxx" \
+  -H "Content-Type: application/json" \
+  -d '{ "from": "old@example.com", "to": "new@example.com" }'
+```
+
+| Field | Required | Notes |
+|---|---|---|
+| `from` | Yes | The customer's current (old) email |
+| `to` | Yes | The new email |
+
+Both are trimmed and lower-cased. `400` if either is not a valid email
+address (at most 254 characters each), or if they are the same address.
+
+**Response** — `200 OK` with a `result`:
+
+| `result` | When | Body |
+|---|---|---|
+| `none` | No customer has `from`, and it is nobody's former address | `{ "result": "none" }` |
+| `renamed` | `to` is not a customer: the customer's email becomes `to` | `{ "result": "renamed", "customerId": "…" }` |
+| `merged` | `to` already belongs to a customer: every ticket of the `from` customer moves to that customer, and the `from` customer is removed | `{ "result": "merged", "customerId": "…", "moved": 3 }` |
+| `already` | Nothing to change: the change was applied before (`from` is a former address of the customer whose email is `to`), or both addresses belong to one customer whose current email is neither of them | `{ "result": "already", "customerId": "…" }` |
+
+`customerId` is the customer that remains. Calling the endpoint again with
+the same body is safe and answers `already`. The one refusal is `400`
+`{ "error": "This change can't be undone." }`, see **Undo** below.
+
+**`to` that is a former address of another customer.** `to` counts as
+"belongs to a customer" when it is that customer's current email or one of
+their former addresses. In both cases the `from` customer is merged into that
+customer (`merged`), and the customer that remains keeps **its own** current
+email: it is not renamed to `to`. Tickets are still found by `to`, because
+`to` stays an alias of the remaining customer.
+
+On `renamed` and `merged`, in one database transaction:
+
+- `from` is kept as an **alias** of the customer (`customer_aliases`). A new
+  ticket submitted with an alias address, and `GET /api/v1/tickets?email=`,
+  resolve to the same customer, so replies and lookups from the old address
+  reach the same tickets and never create a duplicate customer. The
+  confirmation email for a ticket created with an alias address goes to the
+  customer's current email, not to the alias.
+- The customer portal's **My tickets** page (`/my-tickets`) and its emailed
+  link still match the customer's current email exactly: after a change, an
+  old address no longer gets a My tickets link, and has to use the current one.
+- A line is appended to the customer's note: `Email changed from <from> to
+  <to> on <YYYY-MM-DD> (API).` On a merge, the `from` customer's own note is
+  appended under it, so nothing is lost.
+- An audit log entry (`customer.email_changed`) records the change and the
+  API key that made it.
+
+**Undo.** Call the endpoint with `from` and `to` swapped: when the old
+address is still a former address that a **rename** left on the customer, the
+customer is renamed back and the alias is deleted (`renamed`). A **merge
+cannot be split**, so the swapped call after a merge is refused with `400`
+`{ "error": "This change can't be undone." }` and changes nothing: it never
+renames the customer that remains. If the customer's current email is neither
+address (for example it changed again since), the swapped call changes nothing
+and answers `already`.
+
+Inbound `POST /api/webhooks/email` only stores delivery events from your SMTP
+provider; Docket creates no tickets from inbound mail, so there is no sender
+address to resolve there.
 
 ---
 

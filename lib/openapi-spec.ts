@@ -67,7 +67,7 @@ export function buildOpenApiSpec(baseUrl: string): Record<string, unknown> {
         "",
         "## Rate limits",
         "",
-        "Per key: **100 ticket creations/min**, **60 replies/min**, **60 status changes/min**. Read-only endpoints aren't rate-limited. A `429` means you've hit a write limit — back off and retry after a moment.",
+        "Per key: **100 ticket creations/min**, **60 replies/min**, **60 status changes/min**, **60 email changes/min**. Read-only endpoints aren't rate-limited. A `429` means you've hit a write limit — back off and retry after a moment.",
         "",
         "## Errors",
         "",
@@ -102,6 +102,11 @@ export function buildOpenApiSpec(baseUrl: string): Record<string, unknown> {
       {
         name: "Tickets",
         description: "Create tickets and read their status and conversation.",
+      },
+      {
+        name: "Customers",
+        description:
+          "Keep a customer's tickets attached to them when their email changes.",
       },
     ],
     paths: {
@@ -617,6 +622,91 @@ export function buildOpenApiSpec(baseUrl: string): Record<string, unknown> {
           },
         },
       },
+      "/api/v1/customers/change-email": {
+        post: {
+          tags: ["Customers"],
+          operationId: "changeCustomerEmail",
+          summary: "Change a customer's email",
+          description: [
+            "Tell Docket that a customer changed their email, so their tickets follow them. Send it from your backend once the change has happened on your side. Both addresses are trimmed and lower-cased, and at most 254 characters each.",
+            "",
+            "- **`renamed`** — `to` is not a customer yet: the customer's email becomes `to`.",
+            "- **`merged`** — `to` already belongs to a customer, as their current email or as one of their former addresses: every ticket of the `from` customer moves to that customer and the `from` customer is removed. The customer that remains keeps its own current email (it is not renamed to `to`), and tickets are still found by `to` through the alias. A merge cannot be split, so undoing one is not supported.",
+            "- **`already`** — nothing to change: the change was applied before (`from` is a former address of the customer whose email is `to`), or both addresses belong to one customer whose current email is neither of them. Calling again is safe.",
+            "- **`none`** — no customer has `from`, and it is nobody's former address.",
+            "",
+            "On `renamed` and `merged`, in one transaction: `from` is kept as an alias of the customer (a new ticket with that address, and `GET /api/v1/tickets?email=`, resolve to the same customer), a line `Email changed from <from> to <to> on <YYYY-MM-DD> (API).` is appended to the customer's note, and an audit log entry is written. The customer portal's My tickets page still matches the customer's current email exactly, so an old address no longer gets a My tickets link.",
+            "",
+            "**Undo a rename:** call it again with `from` and `to` swapped. The customer is renamed back and the alias is deleted (`renamed`). After a merge the swapped call is refused with `400` (`This change can't be undone.`) and changes nothing.",
+          ].join("\n"),
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ChangeEmailRequest" },
+                example: { from: "old@example.com", to: "new@example.com" },
+              },
+            },
+          },
+          responses: {
+            "200": {
+              description: "The result of the change. Always `200`.",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/ChangeEmailResponse" },
+                  examples: {
+                    none: { value: { result: "none" } },
+                    renamed: {
+                      value: {
+                        result: "renamed",
+                        customerId: "ckc1a2b3c4d5e6f",
+                      },
+                    },
+                    merged: {
+                      value: {
+                        result: "merged",
+                        customerId: "ckc1a2b3c4d5e6f",
+                        moved: 3,
+                      },
+                    },
+                    already: {
+                      value: {
+                        result: "already",
+                        customerId: "ckc1a2b3c4d5e6f",
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            "400": {
+              description:
+                "`from` or `to` is missing, not a valid email address or longer than 254 characters, or they are the same address. Also `This change can't be undone.` when the swapped call would undo a merge.",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/Error" },
+                  example: {
+                    error: "'from' and 'to' must be different email addresses.",
+                  },
+                },
+              },
+            },
+            "401": { $ref: "#/components/responses/Unauthorized" },
+            "429": {
+              description:
+                "Rate limited — more than 60 email changes in a minute on this key.",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/Error" },
+                  example: {
+                    error: "Too many requests. Please try again later.",
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
     },
     components: {
       securitySchemes: {
@@ -879,6 +969,46 @@ export function buildOpenApiSpec(baseUrl: string): Record<string, unknown> {
               examples: ["jane@example.com"],
             },
             action: { type: "string", enum: ["close", "reopen"] },
+          },
+        },
+        ChangeEmailRequest: {
+          type: "object",
+          required: ["from", "to"],
+          properties: {
+            from: {
+              type: "string",
+              format: "email",
+              description: "The customer's current (old) email address.",
+              examples: ["old@example.com"],
+            },
+            to: {
+              type: "string",
+              format: "email",
+              description: "The new email address. Must differ from `from`.",
+              examples: ["new@example.com"],
+            },
+          },
+        },
+        ChangeEmailResponse: {
+          type: "object",
+          required: ["result"],
+          properties: {
+            result: {
+              type: "string",
+              enum: ["none", "renamed", "merged", "already"],
+              description:
+                "`none`: no customer has `from`. `renamed`: the customer's email is now `to`. `merged`: the `from` customer's tickets moved to the customer that already had `to`. `already`: the change was applied before.",
+            },
+            customerId: {
+              type: "string",
+              description:
+                "The customer that remains. Absent when `result` is `none`.",
+            },
+            moved: {
+              type: "integer",
+              description:
+                "How many tickets moved. Only present when `result` is `merged`.",
+            },
           },
         },
         TicketDetail: {
