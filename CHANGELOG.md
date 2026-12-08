@@ -7,6 +7,24 @@ Notable changes to Docket. The format follows
 Docket is below 1.0.0, so a minor version bump can still contain a breaking change.
 Anything needing manual work on upgrade is called out under **Upgrade notes**.
 
+## [0.11.0] - 2026-12-08
+
+### Added
+
+- **`POST /api/v1/customers/change-email` keeps a customer's tickets when they change their email.** An integrating backend sends `from` and `to` once the change has happened on its side. If `to` is not a customer yet, the customer is renamed (`renamed`). If `to` already belongs to a customer, the tickets of the `from` customer move to that customer and the `from` customer is removed (`merged`). Calling it again with the same body is safe and answers `already`, and `none` means nobody has `from`. Calling it with `from` and `to` swapped undoes a rename. A merge cannot be split, so the swapped call after a merge is refused with `400` ("This change can't be undone.") and changes nothing. Both addresses are trimmed and lower-cased, and are limited to 254 characters. The writes run in one transaction and are limited to 60 per minute per key. The change appends a line to the customer's note (on a merge, the removed customer's own note goes under it, so nothing is lost) and adds a **Customer Email Changed** entry to the audit log with the API key that made it.
+- **Old addresses keep resolving to the same customer.** The former address is stored in a new `customer_aliases` table, which also records whether it came from a rename or a merge. `findOrCreateCustomer` looks an alias up before it creates a customer, so a ticket submitted from an old address lands on the existing customer instead of creating a duplicate. `GET /api/v1/tickets?email=` lists the customer's tickets for an old address too.
+- **A per-key permission, "Can change customer emails".** Renaming and merging customers is more than most integrations need, so the endpoint answers `403` unless an admin switched this on for the key, when creating it or from the edit button on **Admin → API keys**. It is off for every new key. The Postman collection and the generated OpenAPI document describe the endpoint, the permission and the `403`, and `docs/api.md` has the full reference, including what happens when `to` is a former address of another customer.
+
+### Changed
+
+- **The confirmation email for a new ticket goes to the customer's current email when the address typed on the form is an old one.**
+- **`/my-tickets` and the emailed My tickets link still match the customer's exact current email.** An old address does not get a My tickets link and has to use the current one. `POST /api/tickets/mine/send` behaves the same way.
+
+### Upgrade notes
+
+- **Migrations 0019 and 0020 must run before the new version serves traffic.** 0019 creates the `customer_aliases` table. 0020 adds `api_keys.can_change_customer_email` (default `false`) and `customer_aliases.kind` (default `rename`). Both are additive, and no existing row changes. The default `DOCKET_ROLE=all` and the compose `migrate` step apply them on start. If you set `DOCKET_RUN_MIGRATIONS=false` or run `DOCKET_ROLE=app` on its own, run `DOCKET_ROLE=migrate` (or `pnpm db:migrate`) first: the API key lookup now reads the new column, so until it exists every API key request fails, not only the new endpoint.
+- **The new permission is off for every existing key.** An integration that should change customer emails needs **Can change customer emails** switched on in **Admin → API keys**, or it gets `403` from the new endpoint. Nothing else about existing keys changes.
+
 ## [0.10.0] - 2026-12-03
 
 ### Security
@@ -431,7 +449,8 @@ Replying by email, satisfaction ratings after a request is closed, a spreadsheet
 of the request list itself, one-click deploy buttons, and attachments and webhooks in the
 public API. See the Roadmap in the README.
 
-[Unreleased]: https://github.com/stack256org/docket/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/stack256org/docket/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/stack256org/docket/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/stack256org/docket/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/stack256org/docket/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/stack256org/docket/compare/v0.7.0...v0.8.0
