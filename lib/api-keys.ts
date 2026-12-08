@@ -6,6 +6,13 @@ import { db } from "@/lib/db";
 
 export type ApiKey = typeof apiKeys.$inferSelect;
 
+/** What a verified key tells the route handlers about itself. */
+export interface AuthenticatedApiKey {
+  canChangeCustomerEmail: boolean;
+  id: string;
+  name: string;
+}
+
 function hashKey(raw: string): string {
   return createHash("sha256").update(raw).digest("hex");
 }
@@ -28,6 +35,8 @@ export async function createApiKey(input: {
   createdById: string;
   createdByName: string;
   portalUrlTemplate?: string | null;
+  /** Opt-in: may call POST /api/v1/customers/change-email. Defaults to false. */
+  canChangeCustomerEmail?: boolean;
 }): Promise<{ record: ApiKey; rawKey: string }> {
   const { raw, prefix, hash } = generateApiKey();
   const [record] = await db
@@ -40,6 +49,7 @@ export async function createApiKey(input: {
       createdById: input.createdById,
       createdByName: input.createdByName,
       portalUrlTemplate: input.portalUrlTemplate ?? null,
+      canChangeCustomerEmail: input.canChangeCustomerEmail ?? false,
       createdAt: new Date(),
     })
     .returning();
@@ -53,7 +63,11 @@ export async function listApiKeys(): Promise<ApiKey[]> {
 /** Partial update — only fields present in `updates` are changed. */
 export async function updateApiKey(
   id: string,
-  updates: { name?: string; portalUrlTemplate?: string | null }
+  updates: {
+    name?: string;
+    portalUrlTemplate?: string | null;
+    canChangeCustomerEmail?: boolean;
+  }
 ): Promise<ApiKey | undefined> {
   if (Object.keys(updates).length === 0) {
     const [row] = await db
@@ -90,13 +104,14 @@ export async function revokeApiKey(
  * `lastUsedAt` best-effort — never blocks or throws on that write. */
 export async function verifyApiKey(
   raw: string
-): Promise<{ id: string; name: string } | null> {
+): Promise<AuthenticatedApiKey | null> {
   const hash = hashKey(raw);
   const [row] = await db
     .select({
       id: apiKeys.id,
       name: apiKeys.name,
       revokedAt: apiKeys.revokedAt,
+      canChangeCustomerEmail: apiKeys.canChangeCustomerEmail,
     })
     .from(apiKeys)
     .where(eq(apiKeys.keyHash, hash))
@@ -108,5 +123,9 @@ export async function verifyApiKey(
     .set({ lastUsedAt: new Date() })
     .where(eq(apiKeys.id, row.id))
     .catch((err) => console.error("[api-keys.last-used]", err));
-  return { id: row.id, name: row.name };
+  return {
+    id: row.id,
+    name: row.name,
+    canChangeCustomerEmail: row.canChangeCustomerEmail,
+  };
 }

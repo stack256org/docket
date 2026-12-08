@@ -628,16 +628,18 @@ export function buildOpenApiSpec(baseUrl: string): Record<string, unknown> {
           operationId: "changeCustomerEmail",
           summary: "Change a customer's email",
           description: [
-            "Tell Docket that a customer changed their email, so their tickets follow them. Send it from your backend once the change has happened on your side. Both addresses are trimmed and lower-cased.",
+            "Tell Docket that a customer changed their email, so their tickets follow them. Send it from your backend once the change has happened on your side. Both addresses are trimmed and lower-cased, and at most 254 characters each.",
+            "",
+            "**Needs permission:** only an API key with **Can change customer emails** switched on (at `/admin/api-keys`) may call this. It is off for every new key and every key that existed before the switch; any other key gets `403`.",
             "",
             "- **`renamed`** — `to` is not a customer yet: the customer's email becomes `to`.",
-            "- **`merged`** — `to` already belongs to a customer: every ticket of the `from` customer moves to that customer and the `from` customer is removed. A merge cannot be split, so undoing one is not supported.",
-            "- **`already`** — the change was applied before (`from` is a former address of the customer whose email is `to`). Calling again is safe.",
+            "- **`merged`** — `to` already belongs to a customer, as their current email or as one of their former addresses: every ticket of the `from` customer moves to that customer and the `from` customer is removed. The customer that remains keeps its own current email (it is not renamed to `to`), and tickets are still found by `to` through the alias. A merge cannot be split, so undoing one is not supported.",
+            "- **`already`** — nothing to change: the change was applied before (`from` is a former address of the customer whose email is `to`), or both addresses belong to one customer whose current email is neither of them. Calling again is safe.",
             "- **`none`** — no customer has `from`, and it is nobody's former address.",
             "",
-            "On `renamed` and `merged`, in one transaction: `from` is kept as an alias of the customer (a new ticket with that address, and `GET /api/v1/tickets?email=`, resolve to the same customer), a line `Email changed from <from> to <to> on <YYYY-MM-DD> (API).` is appended to the customer's note, and an audit log entry is written.",
+            "On `renamed` and `merged`, in one transaction: `from` is kept as an alias of the customer (a new ticket with that address, and `GET /api/v1/tickets?email=`, resolve to the same customer), a line `Email changed from <from> to <to> on <YYYY-MM-DD> (API).` is appended to the customer's note, and an audit log entry is written. The customer portal's My tickets page still matches the customer's current email exactly, so an old address no longer gets a My tickets link.",
             "",
-            "**Undo a rename:** call it again with `from` and `to` swapped. The customer is renamed back and the alias is deleted (`renamed`).",
+            "**Undo a rename:** call it again with `from` and `to` swapped. The customer is renamed back and the alias is deleted (`renamed`). After a merge the swapped call is refused with `400` (`This change can't be undone.`) and changes nothing.",
           ].join("\n"),
           requestBody: {
             required: true,
@@ -681,7 +683,7 @@ export function buildOpenApiSpec(baseUrl: string): Record<string, unknown> {
             },
             "400": {
               description:
-                "`from` or `to` is missing or not a valid email address, or they are the same address.",
+                "`from` or `to` is missing, not a valid email address or longer than 254 characters, or they are the same address. Also `This change can't be undone.` when the swapped call would undo a merge.",
               content: {
                 "application/json": {
                   schema: { $ref: "#/components/schemas/Error" },
@@ -692,6 +694,18 @@ export function buildOpenApiSpec(baseUrl: string): Record<string, unknown> {
               },
             },
             "401": { $ref: "#/components/responses/Unauthorized" },
+            "403": {
+              description:
+                "The API key does not have **Can change customer emails** switched on.",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/Error" },
+                  example: {
+                    error: "This API key can't change customer emails.",
+                  },
+                },
+              },
+            },
             "429": {
               description:
                 "Rate limited — more than 60 email changes in a minute on this key.",

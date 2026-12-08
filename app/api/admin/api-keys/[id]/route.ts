@@ -19,7 +19,11 @@ export async function PATCH(
 
   const { id } = await params;
 
-  let body: { name?: string; portalUrlTemplate?: string | null } = {};
+  let body: {
+    name?: string;
+    portalUrlTemplate?: string | null;
+    canChangeCustomerEmail?: unknown;
+  } = {};
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -29,7 +33,20 @@ export async function PATCH(
     );
   }
 
-  const updates: { name?: string; portalUrlTemplate?: string | null } = {};
+  const updates: {
+    name?: string;
+    portalUrlTemplate?: string | null;
+    canChangeCustomerEmail?: boolean;
+  } = {};
+  if (body.canChangeCustomerEmail !== undefined) {
+    if (typeof body.canChangeCustomerEmail !== "boolean") {
+      return NextResponse.json(
+        { error: "canChangeCustomerEmail must be true or false." },
+        { status: 400 }
+      );
+    }
+    updates.canChangeCustomerEmail = body.canChangeCustomerEmail;
+  }
   if (body.name !== undefined) {
     const name = body.name.trim();
     if (!name || name.length < 2 || name.length > 100) {
@@ -54,6 +71,7 @@ export async function PATCH(
     name: updated.name,
     keyPrefix: updated.keyPrefix,
     portalUrlTemplate: updated.portalUrlTemplate,
+    canChangeCustomerEmail: updated.canChangeCustomerEmail,
   });
 }
 

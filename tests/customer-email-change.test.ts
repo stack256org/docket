@@ -37,6 +37,15 @@ function seedTickets(customerId: string, count: number, prefix = customerId) {
   );
 }
 
+/** The fake db cannot run SQL, so a note written with SQL concatenation is kept
+ * as its rendered `{ sql, params }`. The text appended to the note is the one
+ * parameter the statement carries (every use of it is the same value). */
+function appendedNote(note: unknown): { sql: string; text: string } {
+  const { sql, params } = note as { sql: string; params: unknown[] };
+  expect(new Set(params).size).toBe(1);
+  return { sql, text: String(params[0]) };
+}
+
 beforeEach(() => {
   fakeDb.reset();
 });
@@ -74,16 +83,33 @@ describe("parseEmailChange", () => {
     expect(parseEmailChange(null).ok).toBe(false);
     expect(parseEmailChange("a").ok).toBe(false);
   });
+
+  it("accepts an address of exactly 254 characters and rejects 255", () => {
+    const address = (length: number) =>
+      `${"a".repeat(length - "@example.com".length)}@example.com`;
+
+    expect(
+      parseEmailChange({ from: address(254), to: "new@example.com" }).ok
+    ).toBe(true);
+    expect(
+      parseEmailChange({ from: address(255), to: "new@example.com" }).ok
+    ).toBe(false);
+    expect(
+      parseEmailChange({ from: "old@example.com", to: address(255) }).ok
+    ).toBe(false);
+  });
 });
 
 describe("planEmailChange", () => {
   const hit = (
     id: string,
     email: string,
-    via: "email" | "alias" = "email"
+    via: "email" | "alias" = "email",
+    aliasKind: "rename" | "merge" | null = via === "alias" ? "rename" : null
   ) => ({
     customer: { id, email },
     via,
+    aliasKind,
   });
 
   it("is none when nothing holds the from address", () => {
@@ -167,6 +193,56 @@ describe("planEmailChange", () => {
     });
   });
 
+  it("refuses the swapped call after a merge: the survivor is never renamed", () => {
+    // c2 absorbed c1 (alias a@x.co, kind merge). from = survivor, to = that alias.
+    expect(
+      planEmailChange({
+        from: "b@x.co",
+        to: "a@x.co",
+        fromHit: hit("c2", "b@x.co"),
+        toHit: hit("c2", "b@x.co", "alias", "merge"),
+      })
+    ).toEqual({ kind: "cannot_undo" });
+  });
+
+  it("is already when both addresses belong to one customer whose email is neither", () => {
+    expect(
+      planEmailChange({
+        from: "a@x.co",
+        to: "b@x.co",
+        fromHit: hit("c1", "z@x.co", "alias"),
+        toHit: hit("c1", "z@x.co", "alias"),
+      })
+    ).toEqual({ kind: "already", customerId: "c1" });
+  });
+
+  it("is already when neither address is the customer's email, whatever made the aliases", () => {
+    expect(
+      planEmailChange({
+        from: "a@x.co",
+        to: "b@x.co",
+        fromHit: hit("c1", "z@x.co", "alias", "merge"),
+        toHit: hit("c1", "z@x.co", "alias", "merge"),
+      })
+    ).toEqual({ kind: "already", customerId: "c1" });
+  });
+
+  it("merges into the holder of the to alias without renaming it", () => {
+    expect(
+      planEmailChange({
+        from: "a@x.co",
+        to: "b@x.co",
+        fromHit: hit("c1", "a@x.co"),
+        toHit: hit("c2", "z@x.co", "alias", "rename"),
+      })
+    ).toEqual({
+      kind: "merge",
+      fromCustomerId: "c1",
+      intoCustomerId: "c2",
+      aliasEmails: ["a@x.co"],
+    });
+  });
+
   it("also records the current address when from was only an alias", () => {
     expect(
       planEmailChange({
@@ -211,11 +287,15 @@ describe("changeCustomerEmail", () => {
     expect(result).toEqual({ result: "renamed", customerId: "c1" });
     const [customer] = fakeDb.rows(customers);
     expect(customer.email).toBe("new@example.com");
-    expect(customer.note).toMatch(
-      /^Prefers phone\.\nEmail changed from old@example\.com to new@example\.com on \d{4}-\d{2}-\d{2} \(API\)\.$/
+    // The note is appended in SQL, so a note edited meanwhile is not overwritten.
+    const note = appendedNote(customer.note);
+    expect(note.sql).toContain("coalesce");
+    expect(note.sql).toContain("||");
+    expect(note.text).toMatch(
+      /^Email changed from old@example\.com to new@example\.com on \d{4}-\d{2}-\d{2} \(API\)\.$/
     );
     expect(fakeDb.rows(customerAliases)).toMatchObject([
-      { email: "old@example.com", customerId: "c1" },
+      { email: "old@example.com", customerId: "c1", kind: "rename" },
     ]);
     expect(fakeDb.rows(tickets).map((t) => t.customerId)).toEqual(["c1", "c1"]);
     expect(fakeDb.rows(auditLogs)).toMatchObject([
@@ -235,8 +315,24 @@ describe("changeCustomerEmail", () => {
       actor
     );
 
-    expect(fakeDb.rows(customers)[0].note).toMatch(
+    expect(appendedNote(fakeDb.rows(customers)[0].note).text).toMatch(
       /^Email changed from old@example\.com to new@example\.com on \d{4}-\d{2}-\d{2} \(API\)\.$/
+    );
+  });
+
+  it("never reads the stored note to build the new one", async () => {
+    // A note that is set to a plain string here would mean the lib read the old
+    // note into memory and wrote it back: a note edited in between would be lost.
+    seedCustomer("c1", "old@example.com", "Prefers phone.");
+
+    await changeCustomerEmail(
+      { from: "old@example.com", to: "new@example.com" },
+      actor
+    );
+
+    expect(typeof fakeDb.rows(customers)[0].note).not.toBe("string");
+    expect(appendedNote(fakeDb.rows(customers)[0].note).text).not.toContain(
+      "Prefers phone."
     );
   });
 
@@ -260,14 +356,13 @@ describe("changeCustomerEmail", () => {
       "c2",
     ]);
     expect(fakeDb.rows(customerAliases)).toMatchObject([
-      { email: "old@example.com", customerId: "c2" },
+      { email: "old@example.com", customerId: "c2", kind: "merge" },
     ]);
-    const note = String(fakeDb.rows(customers)[0].note);
-    expect(note).toContain("Keeps this.");
+    const note = appendedNote(fakeDb.rows(customers)[0].note).text;
     expect(note).toContain(
       "Email changed from old@example.com to new@example.com"
     );
-    expect(note).toContain("Old note.");
+    expect(note).toContain("Note from old@example.com:\nOld note.");
     expect(fakeDb.rows(auditLogs)).toMatchObject([
       { action: "customer.email_changed", entityId: "c2" },
     ]);
@@ -277,7 +372,12 @@ describe("changeCustomerEmail", () => {
     seedCustomer("c1", "mid@example.com");
     seedCustomer("c2", "new@example.com");
     fakeDb.seed(customerAliases, [
-      { id: "a1", email: "first@example.com", customerId: "c1" },
+      {
+        id: "a1",
+        email: "first@example.com",
+        customerId: "c1",
+        kind: "rename",
+      },
     ]);
 
     await changeCustomerEmail(
@@ -291,6 +391,88 @@ describe("changeCustomerEmail", () => {
       "mid@example.com",
     ]);
     expect(aliases.every((a) => a.customerId === "c2")).toBe(true);
+    // Moved with the merge, so none of them can rename the survivor any more.
+    expect(aliases.every((a) => a.kind === "merge")).toBe(true);
+  });
+
+  it("merging into the customer that holds `to` as an alias keeps that customer's own email", async () => {
+    seedCustomer("c1", "old@example.com");
+    seedCustomer("c2", "current@example.com");
+    seedTickets("c1", 2);
+    fakeDb.seed(customerAliases, [
+      { id: "a1", email: "new@example.com", customerId: "c2", kind: "rename" },
+    ]);
+
+    const result = await changeCustomerEmail(
+      { from: "old@example.com", to: "new@example.com" },
+      actor
+    );
+
+    expect(result).toEqual({ result: "merged", customerId: "c2", moved: 2 });
+    expect(fakeDb.rows(customers).map((c) => c.email)).toEqual([
+      "current@example.com",
+    ]);
+    expect(
+      fakeDb
+        .rows(customerAliases)
+        .map((a) => a.email)
+        .sort()
+    ).toEqual(["new@example.com", "old@example.com"]);
+    // Tickets are still found by `to`, through the alias.
+    expect((await findCustomerByEmail("new@example.com"))?.customer.id).toBe(
+      "c2"
+    );
+  });
+
+  it("refuses the swapped call after a merge and leaves the survivor alone", async () => {
+    seedCustomer("c1", "old@example.com");
+    seedCustomer("c2", "new@example.com");
+    await changeCustomerEmail(
+      { from: "old@example.com", to: "new@example.com" },
+      actor
+    );
+    const before = {
+      customers: fakeDb.rows(customers),
+      aliases: fakeDb.rows(customerAliases),
+      audit: fakeDb.rows(auditLogs),
+    };
+
+    const swapped = await changeCustomerEmail(
+      { from: "new@example.com", to: "old@example.com" },
+      actor
+    );
+
+    expect(swapped).toEqual({
+      result: "refused",
+      error: "This change can't be undone.",
+    });
+    expect(fakeDb.rows(customers)).toEqual(before.customers);
+    expect(fakeDb.rows(customerAliases)).toEqual(before.aliases);
+    expect(fakeDb.rows(auditLogs)).toEqual(before.audit);
+  });
+
+  it("answers already, with no rename, when the customer's email is neither address", async () => {
+    // a@ -> b@ -> c@: the customer is now c@, with a@ and b@ as former addresses.
+    seedCustomer("c1", "c@example.com");
+    fakeDb.seed(customerAliases, [
+      { id: "a1", email: "a@example.com", customerId: "c1", kind: "rename" },
+      { id: "a2", email: "b@example.com", customerId: "c1", kind: "rename" },
+    ]);
+    const before = {
+      customers: fakeDb.rows(customers),
+      aliases: fakeDb.rows(customerAliases),
+      audit: fakeDb.rows(auditLogs),
+    };
+
+    const result = await changeCustomerEmail(
+      { from: "a@example.com", to: "b@example.com" },
+      actor
+    );
+
+    expect(result).toEqual({ result: "already", customerId: "c1" });
+    expect(fakeDb.rows(customers)).toEqual(before.customers);
+    expect(fakeDb.rows(customerAliases)).toEqual(before.aliases);
+    expect(fakeDb.rows(auditLogs)).toEqual(before.audit);
   });
 
   it("answers already when the change was applied before", async () => {
@@ -363,13 +545,14 @@ describe("alias resolution", () => {
   it("findCustomerByEmail resolves an alias to its customer", async () => {
     seedCustomer("c1", "new@example.com");
     fakeDb.seed(customerAliases, [
-      { id: "a1", email: "old@example.com", customerId: "c1" },
+      { id: "a1", email: "old@example.com", customerId: "c1", kind: "merge" },
     ]);
 
     const hit = await findCustomerByEmail("Old@Example.com");
 
     expect(hit).toMatchObject({
       via: "alias",
+      aliasKind: "merge",
       customer: { id: "c1", email: "new@example.com" },
     });
   });
@@ -379,6 +562,7 @@ describe("alias resolution", () => {
 
     expect(await findCustomerByEmail("new@example.com")).toMatchObject({
       via: "email",
+      aliasKind: null,
       customer: { id: "c1" },
     });
     expect(await findCustomerByEmail("nobody@example.com")).toBeNull();

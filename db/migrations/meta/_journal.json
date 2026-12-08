@@ -141,6 +141,13 @@
       "when": 1796706404432,
       "tag": "0019_uneven_madrox",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796707552190,
+      "tag": "0020_brave_starjammers",
+      "breakpoints": true
     }
   ]
 }

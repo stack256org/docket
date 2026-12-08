@@ -1,5 +1,8 @@
 import { and, count, desc, eq, gte, isNull, sql } from "drizzle-orm";
-import { customerAliases } from "@/db/schema/customer-aliases";
+import {
+  type CustomerAliasKind,
+  customerAliases,
+} from "@/db/schema/customer-aliases";
 import { customers } from "@/db/schema/customers";
 import { ticketStatuses } from "@/db/schema/ticket-config";
 import { tickets } from "@/db/schema/tickets";
@@ -8,6 +11,8 @@ import { db } from "@/lib/db";
 export type Customer = typeof customers.$inferSelect;
 
 export interface CustomerHit {
+  /** How the alias was made ("rename" or "merge"), null when `via` is "email". */
+  aliasKind: CustomerAliasKind | null;
   customer: Customer;
   /** "email" when the address is the customer's current one, "alias" when it is
    * a former address recorded by POST /api/v1/customers/change-email. */
@@ -31,7 +36,7 @@ export async function findCustomerByEmail(
     .where(eq(customers.email, normalizedEmail))
     .limit(1);
   if (direct) {
-    return { customer: direct, via: "email" };
+    return { customer: direct, via: "email", aliasKind: null };
   }
 
   const [alias] = await reader
@@ -47,7 +52,9 @@ export async function findCustomerByEmail(
     .from(customers)
     .where(eq(customers.id, alias.customerId))
     .limit(1);
-  return aliased ? { customer: aliased, via: "alias" } : null;
+  return aliased
+    ? { customer: aliased, via: "alias", aliasKind: alias.kind }
+    : null;
 }
 
 /** Looks up a customer by normalized email (or by a former address, see

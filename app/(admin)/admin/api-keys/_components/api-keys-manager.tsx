@@ -25,9 +25,11 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { formatDateTime } from "@/lib/utils";
 
 interface ApiKeyRow {
+  canChangeCustomerEmail: boolean;
   createdAt: Date;
   createdByName: string;
   id: string;
@@ -42,11 +44,48 @@ interface Props {
   initialKeys: ApiKeyRow[];
 }
 
+// The per-key permission for POST /api/v1/customers/change-email, shared by the
+// create and edit dialogs. Off by default: it renames and merges customers.
+function ChangeEmailPermission({
+  checked,
+  id,
+  onCheckedChange,
+}: {
+  checked: boolean;
+  id: string;
+  onCheckedChange: (checked: boolean) => void;
+}) {
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <div className="min-w-0 space-y-0.5">
+        <Label
+          className="text-xs font-medium text-base-content-muted"
+          htmlFor={id}
+        >
+          Can change customer emails
+        </Label>
+        <p className="text-xs leading-relaxed break-words text-base-content-muted">
+          Lets this key tell Docket that a customer changed their email, which
+          renames or merges that customer. Leave off unless the integration
+          needs it.
+        </p>
+      </div>
+      <Switch
+        checked={checked}
+        id={id}
+        onCheckedChange={onCheckedChange}
+        size="sm"
+      />
+    </div>
+  );
+}
+
 export function ApiKeysManager({ initialKeys }: Props) {
   const router = useRouter();
   const [addOpen, setAddOpen] = useState(false);
   const [name, setName] = useState("");
   const [portalUrlTemplate, setPortalUrlTemplate] = useState("");
+  const [canChangeCustomerEmail, setCanChangeCustomerEmail] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [createdKey, setCreatedKey] = useState<string | null>(null);
@@ -57,12 +96,15 @@ export function ApiKeysManager({ initialKeys }: Props) {
   const [editTarget, setEditTarget] = useState<ApiKeyRow | null>(null);
   const [editName, setEditName] = useState("");
   const [editPortalUrlTemplate, setEditPortalUrlTemplate] = useState("");
+  const [editCanChangeCustomerEmail, setEditCanChangeCustomerEmail] =
+    useState(false);
   const [editSaving, setEditSaving] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
 
   function openAdd() {
     setName("");
     setPortalUrlTemplate("");
+    setCanChangeCustomerEmail(false);
     setError(null);
     setCreatedKey(null);
     setCopied(false);
@@ -84,7 +126,11 @@ export function ApiKeysManager({ initialKeys }: Props) {
       const res = await fetch("/api/admin/api-keys", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, portalUrlTemplate }),
+        body: JSON.stringify({
+          name,
+          portalUrlTemplate,
+          canChangeCustomerEmail,
+        }),
       });
       const data = (await res.json()) as { error?: string; rawKey?: string };
       if (!res.ok) {
@@ -103,6 +149,7 @@ export function ApiKeysManager({ initialKeys }: Props) {
     setEditTarget(key);
     setEditName(key.name);
     setEditPortalUrlTemplate(key.portalUrlTemplate ?? "");
+    setEditCanChangeCustomerEmail(key.canChangeCustomerEmail);
     setEditError(null);
   }
 
@@ -119,6 +166,7 @@ export function ApiKeysManager({ initialKeys }: Props) {
         body: JSON.stringify({
           name: editName,
           portalUrlTemplate: editPortalUrlTemplate,
+          canChangeCustomerEmail: editCanChangeCustomerEmail,
         }),
       });
       const data = (await res.json()) as { error?: string };
@@ -254,6 +302,11 @@ export function ApiKeysManager({ initialKeys }: Props) {
                   >
                     <td className="px-4 py-3 font-medium text-base-content">
                       {k.name}
+                      {k.canChangeCustomerEmail && (
+                        <span className="block text-xs font-normal text-base-content-muted">
+                          Can change customer emails
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-base-content-muted">
                       {k.keyPrefix}…
@@ -393,6 +446,11 @@ export function ApiKeysManager({ initialKeys }: Props) {
                   <code>{"{{token}}"}</code>.
                 </p>
               </div>
+              <ChangeEmailPermission
+                checked={canChangeCustomerEmail}
+                id="api-key-can-change-email"
+                onCheckedChange={setCanChangeCustomerEmail}
+              />
               {error && <p className="text-xs text-red-600">{error}</p>}
               <DialogFooter className="gap-2">
                 <Button
@@ -427,7 +485,8 @@ export function ApiKeysManager({ initialKeys }: Props) {
               Edit API Key
             </DialogTitle>
             <DialogDescription className="text-base-content-muted">
-              The key itself never changes — only its name and portal link.
+              The key itself never changes — only its name, portal link and
+              permissions.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
@@ -466,6 +525,11 @@ export function ApiKeysManager({ initialKeys }: Props) {
               <code>{"{{ticketId}}"}</code>, <code>{"{{token}}"}</code>.
             </p>
           </div>
+          <ChangeEmailPermission
+            checked={editCanChangeCustomerEmail}
+            id="edit-api-key-can-change-email"
+            onCheckedChange={setEditCanChangeCustomerEmail}
+          />
           {editError && <p className="text-xs text-red-600">{editError}</p>}
           <DialogFooter className="gap-2">
             <Button

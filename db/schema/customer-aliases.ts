@@ -7,6 +7,14 @@ import { customers } from "@/db/schema/customers";
 // address resolves to the customer (lib/customers.ts findCustomerByEmail), so an
 // old address still reaches the same tickets and never creates a duplicate
 // customer. An address is never both a customer's email and an alias.
+//
+// `kind` records how the alias came to be: "rename" (the customer simply changed
+// their address) or "merge" (the customer was folded into another one). Only a
+// rename can be undone by calling the endpoint with `from` and `to` swapped; a
+// merge cannot be split, so its aliases never rename the surviving customer.
+export const CUSTOMER_ALIAS_KINDS = ["rename", "merge"] as const;
+export type CustomerAliasKind = (typeof CUSTOMER_ALIAS_KINDS)[number];
+
 export const customerAliases = pgTable(
   "customer_aliases",
   {
@@ -15,6 +23,9 @@ export const customerAliases = pgTable(
     customerId: text("customer_id")
       .notNull()
       .references(() => customers.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: CUSTOMER_ALIAS_KINDS })
+      .notNull()
+      .default("rename"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

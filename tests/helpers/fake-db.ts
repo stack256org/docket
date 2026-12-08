@@ -1,7 +1,8 @@
 import {
   getTableColumns,
   getTableName,
-  type SQL,
+  is,
+  SQL,
   type Table,
 } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
@@ -178,8 +179,21 @@ export function createFakeDb() {
     let condition: SQL | undefined;
     const run = () => {
       const matches = rowsOf(table).filter(compile(table, condition));
+      // A SQL expression in SET (e.g. `note = coalesce(note, '') || $1`) is not
+      // evaluated: the fake cannot run SQL. It stores the rendered
+      // `{ sql, params }` instead, so a test can still assert on what would be
+      // sent to Postgres (and the store stays structuredClone-safe).
+      const resolved = Object.fromEntries(
+        Object.entries(changes).map(([key, value]) => {
+          if (!is(value, SQL)) {
+            return [key, value];
+          }
+          const { sql, params } = dialect.sqlToQuery(value);
+          return [key, { sql, params }];
+        })
+      );
       for (const row of matches) {
-        Object.assign(row, changes);
+        Object.assign(row, resolved);
       }
       return matches;
     };

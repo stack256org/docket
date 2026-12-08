@@ -286,7 +286,9 @@ export async function createTicketFromSubmission(
     })
       .then(({ subject: emailSubject, html, text }) =>
         enqueueEmail({
-          to: email,
+          // The customer's current address, not the typed one: a former address
+          // (an alias) no longer reaches them.
+          to: customer.email,
           subject: emailSubject,
           html,
           text,
