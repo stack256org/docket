@@ -37,7 +37,8 @@ A missing, invalid, or revoked key gets a `401`.
 
 Per API key: **100 ticket creations/min** (`POST /tickets`), **60
 replies/min** (`POST /tickets/:id/comments`), **60 status changes/min**
-(`PATCH /tickets/:id/status`). Read-only endpoints (`GET /config`,
+(`PATCH /tickets/:id/status`), **60 email changes/min**
+(`POST /customers/change-email`). Read-only endpoints (`GET /config`,
 `GET /tickets`, `GET /tickets/:id`, `GET /tickets/:id/comments`,
 `GET /tickets/:id/attachments/:attachmentId`) aren't rate-limited. A `429`
 means you've hit a write limit — back off and retry after a moment.
@@ -465,7 +466,62 @@ curl "https://support.example.com/api/v1/tickets?email=jane@example.com&page=1&p
 integer, or `per_page` isn't an integer between 1 and 100. Matches on an
 exact, case-sensitive equality against the email the ticket was created
 with (same as everywhere else in the app) — an empty `tickets` array just
-means no match, not an error.
+means no match, not an error. A customer's former address (see
+`POST /api/v1/customers/change-email` below) matches too: it lists that
+customer's tickets.
+
+## `POST /api/v1/customers/change-email`
+
+Tell Docket that a customer changed their email, so their tickets follow
+them. Send it from your backend once the change has happened on your side.
+
+```bash
+curl -X POST https://support.example.com/api/v1/customers/change-email \
+  -H "Authorization: Bearer dk_live_xxxxxxxxxxxxxxxxxxxxxxxx" \
+  -H "Content-Type: application/json" \
+  -d '{ "from": "old@example.com", "to": "new@example.com" }'
+```
+
+| Field | Required | Notes |
+|---|---|---|
+| `from` | Yes | The customer's current (old) email |
+| `to` | Yes | The new email |
+
+Both are trimmed and lower-cased. `400` if either is not a valid email
+address, or if they are the same address.
+
+**Response** — always `200 OK`, with a `result`:
+
+| `result` | When | Body |
+|---|---|---|
+| `none` | No customer has `from`, and it is nobody's former address | `{ "result": "none" }` |
+| `renamed` | `to` is not a customer: the customer's email becomes `to` | `{ "result": "renamed", "customerId": "…" }` |
+| `merged` | `to` already belongs to a customer: every ticket of the `from` customer moves to that customer, and the `from` customer is removed | `{ "result": "merged", "customerId": "…", "moved": 3 }` |
+| `already` | The change was applied before (`from` is a former address of the customer whose email is `to`) | `{ "result": "already", "customerId": "…" }` |
+
+`customerId` is the customer that remains. Calling the endpoint again with
+the same body is safe and answers `already`.
+
+On `renamed` and `merged`, in one database transaction:
+
+- `from` is kept as an **alias** of the customer (`customer_aliases`). A new
+  ticket submitted with an alias address, and `GET /api/v1/tickets?email=`,
+  resolve to the same customer, so replies and lookups from the old address
+  reach the same tickets and never create a duplicate customer.
+- A line is appended to the customer's note: `Email changed from <from> to
+  <to> on <YYYY-MM-DD> (API).` On a merge, the `from` customer's own note is
+  appended under it, so nothing is lost.
+- An audit log entry (`customer.email_changed`) records the change and the
+  API key that made it.
+
+**Undo.** Call the endpoint with `from` and `to` swapped: when the old
+address is still an alias of the customer, the customer is renamed back and
+the alias is deleted (`renamed`). A **merge cannot be split**, so undoing one
+is not supported.
+
+Inbound `POST /api/webhooks/email` only stores delivery events from your SMTP
+provider; Docket creates no tickets from inbound mail, so there is no sender
+address to resolve there.
 
 ---
 

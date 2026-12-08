@@ -228,6 +228,11 @@ export function createFakeDb() {
     insert,
     update,
     delete: remove,
+    // Raw SQL (advisory locks, mostly) has no effect on in-memory rows; the
+    // fake is single-threaded, so a lock has nothing to protect.
+    async execute(_query?: unknown): Promise<Row[]> {
+      return [];
+    },
     // Rolls every table back if the callback throws, like a real transaction.
     async transaction<T>(fn: (tx: unknown) => Promise<T>): Promise<T> {
       const snapshot = structuredClone(store);

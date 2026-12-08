@@ -245,6 +245,26 @@ export async function GET(request: NextRequest) {
           },
         },
       },
+      {
+        name: "Change Customer Email",
+        request: {
+          method: "POST",
+          header: [{ key: "Content-Type", value: "application/json" }],
+          body: {
+            mode: "raw",
+            raw: JSON.stringify(
+              { from: "old@example.com", to: "new@example.com" },
+              null,
+              2
+            ),
+          },
+          url: {
+            raw: "{{base_url}}/api/v1/customers/change-email",
+            host: ["{{base_url}}"],
+            path: ["api", "v1", "customers", "change-email"],
+          },
+        },
+      },
     ],
   };
 

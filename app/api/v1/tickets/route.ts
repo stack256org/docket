@@ -2,8 +2,9 @@ import { createId } from "@paralleldrive/cuid2";
 import { and, count, desc, eq, isNull } from "drizzle-orm";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
-import { customers, tickets } from "@/db/schema";
+import { tickets } from "@/db/schema";
 import { requireApiKey } from "@/lib/api-auth";
+import { findCustomerByEmail } from "@/lib/customers";
 import { db } from "@/lib/db";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { htmlToRichTextJson, textToRichTextJson } from "@/lib/rich-text";
@@ -68,11 +69,10 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const [customer] = await db
-    .select({ id: customers.id })
-    .from(customers)
-    .where(eq(customers.email, email.toLowerCase()))
-    .limit(1);
+  // A customer's former address (see POST /api/v1/customers/change-email)
+  // resolves to the same customer, so it still lists their tickets.
+  const hit = await findCustomerByEmail(email);
+  const customer = hit?.customer;
 
   if (!customer) {
     return NextResponse.json({
