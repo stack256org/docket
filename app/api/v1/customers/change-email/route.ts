@@ -1,7 +1,6 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { requireApiKey } from "@/lib/api-auth";
-import type { AuthenticatedApiKey } from "@/lib/api-keys";
 import {
   changeCustomerEmail,
   parseEmailChange,
@@ -35,7 +34,7 @@ function describeError(err: unknown): { code?: string; constraint?: string } {
 // Any active API key may call it, like every other /api/v1 route. See
 // docs/api.md.
 export async function POST(request: NextRequest) {
-  let apiKey: AuthenticatedApiKey;
+  let apiKey: { id: string; name: string };
   try {
     apiKey = await requireApiKey(request);
   } catch (e) {

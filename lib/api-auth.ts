@@ -1,4 +1,4 @@
-import { type AuthenticatedApiKey, verifyApiKey } from "@/lib/api-keys";
+import { verifyApiKey } from "@/lib/api-keys";
 
 function jsonError(status: number, error: string): Response {
   return new Response(JSON.stringify({ error }), {
@@ -11,7 +11,7 @@ function jsonError(status: number, error: string): Response {
  * requireAdminFromRequest — call inside try/catch, `return e as Response`. */
 export async function requireApiKey(
   request: Request
-): Promise<AuthenticatedApiKey> {
+): Promise<{ id: string; name: string }> {
   const header = request.headers.get("authorization") ?? "";
   const raw = header.startsWith("Bearer ") ? header.slice(7).trim() : null;
   if (!raw) {

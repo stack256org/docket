@@ -6,12 +6,6 @@ import { db } from "@/lib/db";
 
 export type ApiKey = typeof apiKeys.$inferSelect;
 
-/** What a verified key tells the route handlers about itself. */
-export interface AuthenticatedApiKey {
-  id: string;
-  name: string;
-}
-
 function hashKey(raw: string): string {
   return createHash("sha256").update(raw).digest("hex");
 }
@@ -59,10 +53,7 @@ export async function listApiKeys(): Promise<ApiKey[]> {
 /** Partial update — only fields present in `updates` are changed. */
 export async function updateApiKey(
   id: string,
-  updates: {
-    name?: string;
-    portalUrlTemplate?: string | null;
-  }
+  updates: { name?: string; portalUrlTemplate?: string | null }
 ): Promise<ApiKey | undefined> {
   if (Object.keys(updates).length === 0) {
     const [row] = await db
@@ -99,7 +90,7 @@ export async function revokeApiKey(
  * `lastUsedAt` best-effort — never blocks or throws on that write. */
 export async function verifyApiKey(
   raw: string
-): Promise<AuthenticatedApiKey | null> {
+): Promise<{ id: string; name: string } | null> {
   const hash = hashKey(raw);
   const [row] = await db
     .select({
