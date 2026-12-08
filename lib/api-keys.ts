@@ -8,7 +8,6 @@ export type ApiKey = typeof apiKeys.$inferSelect;
 
 /** What a verified key tells the route handlers about itself. */
 export interface AuthenticatedApiKey {
-  canChangeCustomerEmail: boolean;
   id: string;
   name: string;
 }
@@ -35,8 +34,6 @@ export async function createApiKey(input: {
   createdById: string;
   createdByName: string;
   portalUrlTemplate?: string | null;
-  /** Opt-in: may call POST /api/v1/customers/change-email. Defaults to false. */
-  canChangeCustomerEmail?: boolean;
 }): Promise<{ record: ApiKey; rawKey: string }> {
   const { raw, prefix, hash } = generateApiKey();
   const [record] = await db
@@ -49,7 +46,6 @@ export async function createApiKey(input: {
       createdById: input.createdById,
       createdByName: input.createdByName,
       portalUrlTemplate: input.portalUrlTemplate ?? null,
-      canChangeCustomerEmail: input.canChangeCustomerEmail ?? false,
       createdAt: new Date(),
     })
     .returning();
@@ -66,7 +62,6 @@ export async function updateApiKey(
   updates: {
     name?: string;
     portalUrlTemplate?: string | null;
-    canChangeCustomerEmail?: boolean;
   }
 ): Promise<ApiKey | undefined> {
   if (Object.keys(updates).length === 0) {
@@ -111,7 +106,6 @@ export async function verifyApiKey(
       id: apiKeys.id,
       name: apiKeys.name,
       revokedAt: apiKeys.revokedAt,
-      canChangeCustomerEmail: apiKeys.canChangeCustomerEmail,
     })
     .from(apiKeys)
     .where(eq(apiKeys.keyHash, hash))
@@ -123,9 +117,5 @@ export async function verifyApiKey(
     .set({ lastUsedAt: new Date() })
     .where(eq(apiKeys.id, row.id))
     .catch((err) => console.error("[api-keys.last-used]", err));
-  return {
-    id: row.id,
-    name: row.name,
-    canChangeCustomerEmail: row.canChangeCustomerEmail,
-  };
+  return { id: row.id, name: row.name };
 }

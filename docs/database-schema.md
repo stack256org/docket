@@ -177,7 +177,6 @@ api_keys
 ├── created_by_id     text → user.id (SET NULL on delete), nullable
 ├── created_by_name   text NOT NULL
 ├── portal_url_template text, nullable  ← e.g. "https://myapp.com/support/{{ticketId}}?token={{token}}"; tickets created through this key link here instead of Docket's own portal
-├── can_change_customer_email boolean NOT NULL DEFAULT false  ← opt-in per key: may call POST /api/v1/customers/change-email (403 otherwise)
 ├── last_used_at      timestamp with time zone, nullable
 ├── revoked_at        timestamp with time zone, nullable   ← soft revoke, row is kept for audit history
 └── created_at        timestamp with time zone NOT NULL DEFAULT NOW()

@@ -36,11 +36,7 @@ function call(body: unknown, raw?: string) {
 
 beforeEach(() => {
   requireApiKey.mockReset();
-  requireApiKey.mockResolvedValue({
-    id: "key_1",
-    name: "Debutify",
-    canChangeCustomerEmail: true,
-  });
+  requireApiKey.mockResolvedValue({ id: "key_1", name: "Debutify" });
   checkRateLimit.mockReset();
   checkRateLimit.mockResolvedValue({ allowed: true });
   changeCustomerEmail.mockReset();
@@ -58,22 +54,6 @@ describe("POST /api/v1/customers/change-email", () => {
     const response = await call({ from: "a@x.co", to: "b@x.co" });
 
     expect(response.status).toBe(401);
-    expect(checkRateLimit).not.toHaveBeenCalled();
-    expect(changeCustomerEmail).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    [{ id: "key_1", name: "Debutify", canChangeCustomerEmail: false }],
-    [{ id: "key_1", name: "Debutify" }],
-  ])("answers 403 for a key without the permission: %j", async (key) => {
-    requireApiKey.mockResolvedValue(key);
-
-    const response = await call({ from: "a@x.co", to: "b@x.co" });
-
-    expect(response.status).toBe(403);
-    expect(await response.json()).toEqual({
-      error: "This API key can't change customer emails.",
-    });
     expect(checkRateLimit).not.toHaveBeenCalled();
     expect(changeCustomerEmail).not.toHaveBeenCalled();
   });

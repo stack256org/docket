@@ -630,8 +630,6 @@ export function buildOpenApiSpec(baseUrl: string): Record<string, unknown> {
           description: [
             "Tell Docket that a customer changed their email, so their tickets follow them. Send it from your backend once the change has happened on your side. Both addresses are trimmed and lower-cased, and at most 254 characters each.",
             "",
-            "**Needs permission:** only an API key with **Can change customer emails** switched on (at `/admin/api-keys`) may call this. It is off for every new key and every key that existed before the switch; any other key gets `403`.",
-            "",
             "- **`renamed`** — `to` is not a customer yet: the customer's email becomes `to`.",
             "- **`merged`** — `to` already belongs to a customer, as their current email or as one of their former addresses: every ticket of the `from` customer moves to that customer and the `from` customer is removed. The customer that remains keeps its own current email (it is not renamed to `to`), and tickets are still found by `to` through the alias. A merge cannot be split, so undoing one is not supported.",
             "- **`already`** — nothing to change: the change was applied before (`from` is a former address of the customer whose email is `to`), or both addresses belong to one customer whose current email is neither of them. Calling again is safe.",
@@ -694,18 +692,6 @@ export function buildOpenApiSpec(baseUrl: string): Record<string, unknown> {
               },
             },
             "401": { $ref: "#/components/responses/Unauthorized" },
-            "403": {
-              description:
-                "The API key does not have **Can change customer emails** switched on.",
-              content: {
-                "application/json": {
-                  schema: { $ref: "#/components/schemas/Error" },
-                  example: {
-                    error: "This API key can't change customer emails.",
-                  },
-                },
-              },
-            },
             "429": {
               description:
                 "Rate limited — more than 60 email changes in a minute on this key.",

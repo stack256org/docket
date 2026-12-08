@@ -33,13 +33,6 @@ Authorization: Bearer dk_live_xxxxxxxxxxxxxxxxxxxxxxxx
 
 A missing, invalid, or revoked key gets a `401`.
 
-Most endpoints work with any key. `POST /customers/change-email` is the
-exception: it renames and merges customers, so a key may call it only when an
-admin switched on **Can change customer emails** for that key (when creating
-it, or later with the edit button at `/admin/api-keys`). It is off for every
-new key and every key that existed before the switch. A key without it gets a
-`403`.
-
 ## Rate limits
 
 Per API key: **100 ticket creations/min** (`POST /tickets`), **60
@@ -53,8 +46,7 @@ means you've hit a write limit — back off and retry after a moment.
 ## Errors
 
 Every error response is `{ "error": "<message>" }` with an appropriate HTTP
-status (`400` validation, `401` auth, `403` the key lacks a permission the
-endpoint needs, `404` not found, `429` rate limited, `500` server error).
+status (`400` validation, `401` auth, `403` forbidden, `404` not found, `429` rate limited, `500` server error).
 
 ---
 
@@ -482,9 +474,7 @@ customer's tickets.
 Tell Docket that a customer changed their email, so their tickets follow
 them. Send it from your backend once the change has happened on your side.
 
-Needs a key with **Can change customer emails** switched on (see
-[Authentication](#authentication)); any other key gets `403`
-`{ "error": "This API key can't change customer emails." }`.
+Any active key may call it, like every other endpoint here.
 
 ```bash
 curl -X POST https://support.example.com/api/v1/customers/change-email \

@@ -32,20 +32,14 @@ function describeError(err: unknown): { code?: string; constraint?: string } {
 // Tells Docket that a customer changed their email: the customer (and every
 // ticket) moves to `to`, or merges into the customer that already has it. The
 // old address stays as an alias, so replies from it reach the same tickets.
-// Only a key an admin allowed to (the "can change customer emails" switch at
-// /admin/api-keys) may call it. See docs/api.md.
+// Any active API key may call it, like every other /api/v1 route. See
+// docs/api.md.
 export async function POST(request: NextRequest) {
   let apiKey: AuthenticatedApiKey;
   try {
     apiKey = await requireApiKey(request);
   } catch (e) {
     return e as Response;
-  }
-  if (apiKey.canChangeCustomerEmail !== true) {
-    return NextResponse.json(
-      { error: "This API key can't change customer emails." },
-      { status: 403 }
-    );
   }
 
   const { allowed } = await checkRateLimit({

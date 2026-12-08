@@ -20,7 +20,6 @@ export async function GET(request: NextRequest) {
       keyPrefix: k.keyPrefix,
       createdByName: k.createdByName,
       portalUrlTemplate: k.portalUrlTemplate,
-      canChangeCustomerEmail: k.canChangeCustomerEmail,
       lastUsedAt: k.lastUsedAt,
       revokedAt: k.revokedAt,
       createdAt: k.createdAt,
@@ -38,11 +37,7 @@ export async function POST(request: NextRequest) {
     return e as Response;
   }
 
-  let body: {
-    name?: string;
-    portalUrlTemplate?: string;
-    canChangeCustomerEmail?: unknown;
-  } = {};
+  let body: { name?: string; portalUrlTemplate?: string } = {};
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -59,23 +54,12 @@ export async function POST(request: NextRequest) {
       { status: 400 }
     );
   }
-  if (
-    body.canChangeCustomerEmail !== undefined &&
-    typeof body.canChangeCustomerEmail !== "boolean"
-  ) {
-    return NextResponse.json(
-      { error: "canChangeCustomerEmail must be true or false." },
-      { status: 400 }
-    );
-  }
-  const canChangeCustomerEmail = body.canChangeCustomerEmail === true;
 
   const { record, rawKey } = await createApiKey({
     name,
     createdById: admin.id,
     createdByName: admin.name,
     portalUrlTemplate: body.portalUrlTemplate?.trim() || null,
-    canChangeCustomerEmail,
   });
 
   await audit({
@@ -85,7 +69,7 @@ export async function POST(request: NextRequest) {
     description: `Created API key "${name}"`,
     entityId: record.id,
     entityType: "api_key",
-    metadata: { name, keyPrefix: record.keyPrefix, canChangeCustomerEmail },
+    metadata: { name, keyPrefix: record.keyPrefix },
   });
 
   return NextResponse.json(
@@ -94,7 +78,6 @@ export async function POST(request: NextRequest) {
       name: record.name,
       keyPrefix: record.keyPrefix,
       portalUrlTemplate: record.portalUrlTemplate,
-      canChangeCustomerEmail: record.canChangeCustomerEmail,
       createdAt: record.createdAt,
       rawKey,
     },

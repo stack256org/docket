@@ -1,8 +1,9 @@
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// /api/admin/api-keys: the admin sets the per-key permission to change
-// customer emails when creating or editing a key. It must be a real boolean.
+// /api/admin/api-keys: create, list and edit keys. A key carries a name and an
+// optional portal URL template, and no per-endpoint permission: every active key
+// may call every /api/v1 route.
 
 const listApiKeys = vi.fn();
 const createApiKey = vi.fn();
@@ -52,7 +53,6 @@ beforeEach(() => {
       name: "Debutify",
       keyPrefix: "dk_live_abcdefgh",
       portalUrlTemplate: null,
-      canChangeCustomerEmail: true,
       createdAt: new Date(),
     },
     rawKey: "dk_live_secret",
@@ -63,43 +63,32 @@ beforeEach(() => {
     name: "Debutify",
     keyPrefix: "dk_live_abcdefgh",
     portalUrlTemplate: null,
-    canChangeCustomerEmail: true,
   });
 });
 
 describe("POST /api/admin/api-keys", () => {
-  it("creates a key with the permission when the body says so", async () => {
+  it("creates a key and returns its secret once", async () => {
     const { POST } = await import("@/app/api/admin/api-keys/route");
 
-    const response = await POST(
-      post({ name: "Debutify", canChangeCustomerEmail: true })
-    );
+    const response = await POST(post({ name: "Debutify" }));
 
     expect(response.status).toBe(201);
-    expect(createApiKey).toHaveBeenCalledWith(
-      expect.objectContaining({ canChangeCustomerEmail: true })
-    );
+    expect(createApiKey).toHaveBeenCalledWith({
+      name: "Debutify",
+      createdById: "u1",
+      createdByName: "Admin",
+      portalUrlTemplate: null,
+    });
     expect(await response.json()).toMatchObject({
-      canChangeCustomerEmail: true,
+      id: "key_1",
+      rawKey: "dk_live_secret",
     });
   });
 
-  it("creates a key without it when the body says nothing", async () => {
+  it("rejects a name that is too short", async () => {
     const { POST } = await import("@/app/api/admin/api-keys/route");
 
-    await POST(post({ name: "Marketing site" }));
-
-    expect(createApiKey).toHaveBeenCalledWith(
-      expect.objectContaining({ canChangeCustomerEmail: false })
-    );
-  });
-
-  it.each(["yes", 1, null])("rejects %j as the permission", async (value) => {
-    const { POST } = await import("@/app/api/admin/api-keys/route");
-
-    const response = await POST(
-      post({ name: "Debutify", canChangeCustomerEmail: value })
-    );
+    const response = await POST(post({ name: "x" }));
 
     expect(response.status).toBe(400);
     expect(createApiKey).not.toHaveBeenCalled();
@@ -107,7 +96,7 @@ describe("POST /api/admin/api-keys", () => {
 });
 
 describe("GET /api/admin/api-keys", () => {
-  it("lists the permission of every key", async () => {
+  it("lists the keys without a permission field", async () => {
     listApiKeys.mockResolvedValue([
       {
         id: "key_1",
@@ -115,7 +104,6 @@ describe("GET /api/admin/api-keys", () => {
         keyPrefix: "dk_live_abcdefgh",
         createdByName: "Admin",
         portalUrlTemplate: null,
-        canChangeCustomerEmail: true,
         lastUsedAt: null,
         revokedAt: null,
         createdAt: new Date(),
@@ -129,44 +117,27 @@ describe("GET /api/admin/api-keys", () => {
       })
     );
 
-    expect(await response.json()).toMatchObject([
-      { id: "key_1", canChangeCustomerEmail: true },
+    const [key] = await response.json();
+    expect(Object.keys(key).sort()).toEqual([
+      "createdAt",
+      "createdByName",
+      "id",
+      "keyPrefix",
+      "lastUsedAt",
+      "name",
+      "portalUrlTemplate",
+      "revokedAt",
     ]);
   });
 });
 
 describe("PATCH /api/admin/api-keys/:id", () => {
-  it("turns the permission on or off", async () => {
+  it("renames a key", async () => {
     const { PATCH } = await import("@/app/api/admin/api-keys/[id]/route");
 
-    const response = await PATCH(
-      patch({ canChangeCustomerEmail: false }),
-      params
-    );
+    const response = await PATCH(patch({ name: "Renamed key" }), params);
 
     expect(response.status).toBe(200);
-    expect(updateApiKey).toHaveBeenCalledWith("key_1", {
-      canChangeCustomerEmail: false,
-    });
-  });
-
-  it("leaves the permission alone when the body does not mention it", async () => {
-    const { PATCH } = await import("@/app/api/admin/api-keys/[id]/route");
-
-    await PATCH(patch({ name: "Renamed key" }), params);
-
     expect(updateApiKey).toHaveBeenCalledWith("key_1", { name: "Renamed key" });
-  });
-
-  it("rejects a permission that is not a boolean", async () => {
-    const { PATCH } = await import("@/app/api/admin/api-keys/[id]/route");
-
-    const response = await PATCH(
-      patch({ canChangeCustomerEmail: "true" }),
-      params
-    );
-
-    expect(response.status).toBe(400);
-    expect(updateApiKey).not.toHaveBeenCalled();
   });
 });

@@ -249,7 +249,7 @@ export async function GET(request: NextRequest) {
         name: "Change Customer Email",
         request: {
           description:
-            "Tell Docket a customer changed their email. Needs an API key with 'Can change customer emails' switched on at /admin/api-keys (otherwise 403). Renames the customer, or merges them into the customer that already has `to` (a merge cannot be undone: the swapped call answers 400). `from` stays an alias, so the customer's tickets are still found by it.",
+            "Tell Docket a customer changed their email. Renames the customer, or merges them into the customer that already has `to` (a merge cannot be undone: the swapped call answers 400). `from` stays an alias, so the customer's tickets are still found by it.",
           method: "POST",
           header: [{ key: "Content-Type", value: "application/json" }],
           body: {

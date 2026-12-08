@@ -17,7 +17,6 @@ export default async function ApiKeysPage() {
           keyPrefix: k.keyPrefix,
           createdByName: k.createdByName,
           portalUrlTemplate: k.portalUrlTemplate,
-          canChangeCustomerEmail: k.canChangeCustomerEmail,
           lastUsedAt: k.lastUsedAt,
           revokedAt: k.revokedAt,
           createdAt: k.createdAt,
