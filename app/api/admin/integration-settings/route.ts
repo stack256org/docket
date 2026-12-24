@@ -2,15 +2,19 @@ import { eq } from "drizzle-orm";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { integrationSettings } from "@/db/schema/integration-settings";
+import { getAiBaseUrlError } from "@/lib/ai/url";
 import { audit } from "@/lib/audit";
 import { requireAdminFromRequest } from "@/lib/authz";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import {
+  DEFAULT_AI_BASE_URL,
   getIntegrationSettingsSummary,
+  normalizeAiBaseUrl,
   vapidSubject,
 } from "@/lib/integration-settings";
 import {
+  testAiConnection,
   testGoogleOAuthCredentials,
   testPusherBeamsConnection,
   testPusherChannelsConnection,
@@ -53,6 +57,15 @@ function secretField(incoming: unknown): string | null | undefined {
   return encryptSecret(incoming);
 }
 
+/** Trims pasted AI credentials before encrypting, matching the test route. */
+function trimmedSecretField(incoming: unknown): string | null | undefined {
+  if (typeof incoming !== "string") {
+    return;
+  }
+  const trimmed = incoming.trim();
+  return trimmed === "" ? null : encryptSecret(trimmed);
+}
+
 /** Drops keys whose resolved value is undefined, so drizzle only touches submitted fields. */
 function compact<T extends Record<string, unknown>>(obj: T): Partial<T> {
   return Object.fromEntries(
@@ -60,7 +73,15 @@ function compact<T extends Record<string, unknown>>(obj: T): Partial<T> {
   ) as Partial<T>;
 }
 
+interface AiProviderSection {
+  apiKey?: unknown;
+  baseUrl?: unknown;
+  model?: unknown;
+}
+
 interface PatchBody {
+  aiSummary?: AiProviderSection;
+  aiTranslate?: AiProviderSection;
   google?: { clientId?: unknown; clientSecret?: unknown };
   push?: { provider?: unknown };
   pusherBeams?: { instanceId?: unknown; secretKey?: unknown };
@@ -92,11 +113,104 @@ interface PatchBody {
   webPush?: { publicKey?: unknown; privateKey?: unknown };
 }
 
-// PATCH — admin only. Partial update, one section (smtp/google/pusherBeams/
-// pusherChannels/webPush/storage) at a time — `push` (the provider choice) may
-// accompany pusherBeams or webPush; only fields present in that section's
-// object are changed. Within a section: key omitted = unchanged, "" = clear,
-// non-empty = set (encrypted for secret fields).
+// Shared handler for the two AI provider sections (summary / translator) —
+// identical field semantics and test-on-save behaviour, different columns.
+async function applyAiProviderSection(args: {
+  auditSections: string[];
+  existing: typeof integrationSettings.$inferSelect | undefined;
+  fields: {
+    baseUrl: "aiSummaryBaseUrl" | "aiTranslateBaseUrl";
+    key: "aiSummaryApiKeyEncrypted" | "aiTranslateApiKeyEncrypted";
+    model: "aiSummaryModel" | "aiTranslateModel";
+    testError: "aiSummaryLastTestError" | "aiTranslateLastTestError";
+    testedAt: "aiSummaryLastTestedAt" | "aiTranslateLastTestedAt";
+    testOk: "aiSummaryLastTestOk" | "aiTranslateLastTestOk";
+  };
+  name: "aiSummary" | "aiTranslate";
+  section: AiProviderSection;
+  testedSections: Record<string, { message: string; ok: boolean }>;
+  updates: Record<string, unknown>;
+}) {
+  const {
+    existing,
+    fields,
+    section,
+    name,
+    updates,
+    auditSections,
+    testedSections,
+  } = args;
+
+  const aiUpdates = compact({
+    [fields.baseUrl]: plainField(section.baseUrl),
+    [fields.key]: trimmedSecretField(section.apiKey),
+    [fields.model]: plainField(section.model),
+  });
+  const mergedBaseUrl =
+    fields.baseUrl in aiUpdates
+      ? (aiUpdates[fields.baseUrl] as string | null | undefined)
+      : existing?.[fields.baseUrl];
+  const effectiveBaseUrl = mergedBaseUrl ?? DEFAULT_AI_BASE_URL;
+  const baseUrlError = getAiBaseUrlError(effectiveBaseUrl);
+  if (baseUrlError) {
+    return baseUrlError;
+  }
+  const baseUrlChanged =
+    fields.baseUrl in aiUpdates &&
+    normalizeAiBaseUrl(
+      aiUpdates[fields.baseUrl] as string | null | undefined
+    ) !== normalizeAiBaseUrl(existing?.[fields.baseUrl]);
+  const keyOmitted = typeof section.apiKey !== "string";
+  if (baseUrlChanged && keyOmitted && existing?.[fields.key]) {
+    return "Re-enter the API key when changing the base URL.";
+  }
+  Object.assign(updates, aiUpdates);
+  auditSections.push(name);
+
+  const mergedKeyEncrypted =
+    fields.key in aiUpdates
+      ? (aiUpdates[fields.key] as string | null | undefined)
+      : existing?.[fields.key];
+
+  if (mergedKeyEncrypted) {
+    let apiKey: string | null = null;
+    try {
+      apiKey = decryptSecret(mergedKeyEncrypted) || null;
+    } catch (error) {
+      console.error(
+        `[integration-settings] Could not decrypt the AI ${name === "aiSummary" ? "summary" : "translation"} API key.`,
+        error
+      );
+    }
+    if (apiKey) {
+      const result = await testAiConnection({
+        apiKey,
+        baseUrl: effectiveBaseUrl,
+      });
+      updates[fields.testedAt] = new Date();
+      updates[fields.testOk] = result.ok;
+      updates[fields.testError] = result.ok ? null : result.message;
+      testedSections[name] = result;
+    } else {
+      const message = "Could not decrypt the saved API key.";
+      updates[fields.testedAt] = new Date();
+      updates[fields.testOk] = false;
+      updates[fields.testError] = message;
+      testedSections[name] = { ok: false, message };
+    }
+  } else {
+    updates[fields.testedAt] = null;
+    updates[fields.testOk] = null;
+    updates[fields.testError] = null;
+  }
+  return null;
+}
+
+// PATCH — admin only. Partial update, one section (aiSummary/aiTranslate/smtp/
+// google/pusherBeams/pusherChannels/webPush/storage) at a time — `push` (the
+// provider choice) may accompany pusherBeams or webPush; only fields present
+// in that section's object are changed. Within a section: key omitted =
+// unchanged, "" = clear, non-empty = set (encrypted for secret fields).
 export async function PATCH(request: NextRequest) {
   let admin;
   try {
@@ -119,6 +233,8 @@ export async function PATCH(request: NextRequest) {
   // Only the testable sections need the existing row (to merge in an
   // untouched saved secret before testing) — storage doesn't.
   const existing =
+    body.aiSummary ||
+    body.aiTranslate ||
     body.smtp ||
     body.google ||
     body.pusherChannels ||
@@ -132,6 +248,50 @@ export async function PATCH(request: NextRequest) {
             .limit(1)
         )[0]
       : undefined;
+
+  if (body.aiSummary) {
+    const error = await applyAiProviderSection({
+      section: body.aiSummary,
+      name: "aiSummary",
+      existing,
+      updates,
+      auditSections,
+      testedSections,
+      fields: {
+        baseUrl: "aiSummaryBaseUrl",
+        key: "aiSummaryApiKeyEncrypted",
+        model: "aiSummaryModel",
+        testedAt: "aiSummaryLastTestedAt",
+        testOk: "aiSummaryLastTestOk",
+        testError: "aiSummaryLastTestError",
+      },
+    });
+    if (error) {
+      return NextResponse.json({ error }, { status: 400 });
+    }
+  }
+
+  if (body.aiTranslate) {
+    const error = await applyAiProviderSection({
+      section: body.aiTranslate,
+      name: "aiTranslate",
+      existing,
+      updates,
+      auditSections,
+      testedSections,
+      fields: {
+        baseUrl: "aiTranslateBaseUrl",
+        key: "aiTranslateApiKeyEncrypted",
+        model: "aiTranslateModel",
+        testedAt: "aiTranslateLastTestedAt",
+        testOk: "aiTranslateLastTestOk",
+        testError: "aiTranslateLastTestError",
+      },
+    });
+    if (error) {
+      return NextResponse.json({ error }, { status: 400 });
+    }
+  }
 
   if (body.smtp) {
     const port =
