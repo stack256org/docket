@@ -40,7 +40,8 @@ replies/min** (`POST /tickets/:id/comments`), **60 status changes/min**
 (`PATCH /tickets/:id/status`), **60 email changes/min**
 (`POST /customers/change-email`). Read-only endpoints (`GET /config`,
 `GET /tickets`, `GET /tickets/:id`, `GET /tickets/:id/comments`,
-`GET /tickets/:id/attachments/:attachmentId`) aren't rate-limited. A `429`
+`GET /tickets/:id/attachments/:attachmentId`) aren't rate-limited, and neither
+is `POST /tickets/:id/seen`, where a repeat call changes nothing. A `429`
 means you've hit a write limit — back off and retry after a moment.
 
 ## Errors
@@ -386,6 +387,43 @@ attachment fails validation, or the ticket is closed (reopen it first via
 `PATCH /tickets/:id/status`). `403` if `email` doesn't match the ticket's
 customer email. `404` if the ticket doesn't exist. `429` if this key has
 posted more than 60 replies in a minute.
+
+## `POST /api/v1/tickets/:id/seen`
+
+If your own product shows replies to customers, you must call this: Docket only
+sees views on its own portal, so replies read in your product otherwise stay
+**Sent · Not seen yet**. Report the newest support reply the customer was
+actually shown, so agents see **Seen** under it in Docket. That reply and every
+earlier support reply on the ticket are marked. Later ones are not, so a reply
+that arrives after your page was rendered stays "Not seen yet". Call it only
+when the customer themselves has the reply on screen, not on prefetch, and not
+while your own staff are viewing as them.
+
+**Body** (JSON):
+
+| Field | Required | Notes |
+|---|---|---|
+| `commentId` | Yes | Id of the newest support reply shown (`authorRole` `agent` or `admin`), from `GET /tickets/:id/comments` |
+
+```bash
+curl -X POST https://support.example.com/api/v1/tickets/cku1a2b3c4d5e6f/seen \
+  -H "Authorization: Bearer dk_live_xxxxxxxxxxxxxxxxxxxxxxxx" \
+  -H "Content-Type: application/json" \
+  -d '{ "commentId": "ckv2b3c4d5e6f7g" }'
+```
+
+**Response** — `200 OK`:
+
+```json
+{ "seen": 1 }
+```
+
+`seen` is the number of replies newly marked. The first seen time is kept, so
+repeating the call is safe and answers `{ "seen": 0 }`. `400` if the JSON body is
+invalid or `commentId` is missing. `404` if the ticket doesn't exist, or
+`commentId` is not a public support reply on it. A merged ticket's id forwards to
+the ticket it was merged into. The ticket's `updatedAt`, status and webhooks are
+not affected.
 
 ## `PATCH /api/v1/tickets/:id/status`
 

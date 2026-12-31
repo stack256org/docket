@@ -264,7 +264,6 @@ export async function POST(
   }
 
   const commentId = createId();
-  const now = new Date();
 
   // Upload files before DB writes
   const uploadedAttachments: Array<{
@@ -287,6 +286,10 @@ export async function POST(
       mimeType: file.type,
     });
   }
+
+  // Taken after the uploads: an earlier time could sort this reply before one the
+  // customer already has on screen and mark it seen with it.
+  const now = new Date();
 
   try {
     const inserted = await insertReplyUnlessMerged(

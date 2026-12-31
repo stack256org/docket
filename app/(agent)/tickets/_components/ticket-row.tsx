@@ -1,6 +1,11 @@
 "use client";
 
-import { LinkSimpleIcon, PencilSimpleLineIcon } from "@phosphor-icons/react";
+import {
+  CheckIcon,
+  ChecksIcon,
+  LinkSimpleIcon,
+  PencilSimpleLineIcon,
+} from "@phosphor-icons/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -41,6 +46,9 @@ interface Row {
   /** Numbers of tickets linked to this one (either direction). */
   linkedTicketNumbers: number[];
   priority: string;
+  /** Whether the customer opened the latest reply; unset when the newest public
+   * message isn't a support reply or the ticket is closed. */
+  replySeen?: "seen" | "not-seen";
   slaSnapshot: SlaSnapshot;
   status: string;
   subject: string;
@@ -345,13 +353,36 @@ export function TicketRow({
               <PencilSimpleLineIcon className="size-4" weight="bold" />
             </span>
           )}
-          <Link
-            className="text-[13px] font-medium text-base-content hover:underline line-clamp-2"
-            href={`/tickets/${row.ticketNumber}${listQuery}`}
-            title={row.subject}
-          >
-            {row.subject}
-          </Link>
+          <div className="flex min-w-0 flex-col items-start gap-1">
+            <Link
+              className="max-w-full wrap-break-word text-[13px] font-medium text-base-content hover:underline line-clamp-2"
+              href={`/tickets/${row.ticketNumber}${listQuery}`}
+              title={row.subject}
+            >
+              {row.subject}
+            </Link>
+            {row.replySeen && (
+              <span
+                className={`inline-flex items-center gap-1 whitespace-nowrap text-xs ${
+                  row.replySeen === "seen"
+                    ? "text-primary"
+                    : "text-base-content-muted"
+                }`}
+                title={
+                  row.replySeen === "seen"
+                    ? "The customer has seen the latest reply"
+                    : "The customer has not seen the latest reply"
+                }
+              >
+                {row.replySeen === "seen" ? (
+                  <ChecksIcon aria-hidden className="size-3.5 shrink-0" />
+                ) : (
+                  <CheckIcon aria-hidden className="size-3.5 shrink-0" />
+                )}
+                {row.replySeen === "seen" ? "Seen" : "Not seen"}
+              </span>
+            )}
+          </div>
           {row.linkedTicketNumbers.length > 0 && (
             <span
               aria-label={`Linked to ${row.linkedTicketNumbers.map((n) => `#${n}`).join(", ")}`}

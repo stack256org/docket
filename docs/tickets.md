@@ -210,8 +210,21 @@ All communication on a ticket (customer replies + agent replies + internal notes
 | `authorRole` | enum | `customer` / `agent` / `admin` |
 | `content` | text | Tiptap JSON (rich text). Legacy rows may be plain text — readers tolerate both. Flatten with `richTextToPlainText()` for previews/emails |
 | `isInternal` | boolean | If true: visible to agents/admins only — never sent to customer |
+| `customerSeenAt` | timestamp | When the customer first had this support reply on screen; `null` until then |
+| `customerSeenTracked` | boolean | True on public agent/admin replies written since read tracking was added |
 | `createdAt` | timestamp | |
 | `updatedAt` | timestamp | |
+
+### Reply "Seen" status
+
+Agents can tell whether the customer has seen a reply.
+
+- **Ticket thread:** under each public agent reply, **Seen · date and time** or **Sent · Not seen yet**.
+- **Ticket list:** **Seen** or **Not seen** under the subject, on tickets that are not closed and whose newest public message is an agent reply.
+
+A reply counts as seen once the customer has had it on screen. Opening the ticket is not enough: on the portal ticket page the newest support reply not yet seen has to be showing, in a visible tab, for 2 seconds in total (see [customer-portal.md](./customer-portal.md)). An integrator that shows replies in its own product must report them through `POST /api/v1/tickets/:id/seen` (see [api.md](./api.md)), otherwise replies read there stay **Sent · Not seen yet**. A view on the portal marks the unseen support replies that page had, so one that a merge moved in after the page was loaded stays unseen. A report through the API marks the named reply and every earlier one on the ticket. The first seen time is kept. It is not an email open receipt: a customer who only reads the reply in the notification email shows as not seen.
+
+Replies written before this was tracked show no label until the customer sees the newest support reply on the ticket, then show **Seen**. Internal notes and customer messages never have a label, and customers are shown nothing. Recording a view does not change the ticket's `updatedAt`, SLA, awaiting-reply flag, activity or webhooks. The status moves with the reply when tickets are merged.
 
 ### Internal Notes
 
@@ -439,6 +452,7 @@ So a teammate working the *other* ticket can't miss a link, it surfaces in four 
 | PATCH | `/api/tickets/{id}/close` | Customer (token) / Agent | Close the ticket |
 | PATCH | `/api/tickets/{id}/reopen` | Customer (token) / Agent | Reopen the ticket |
 | POST | `/api/tickets/{id}/comments` | Customer (token) / Agent | Add a comment or internal note |
+| POST | `/api/tickets/{id}/seen` | Customer (token) | Record that the customer saw support replies (body: `{ token, commentIds }`) |
 | DELETE | `/api/tickets/{id}` | Admin only | Hard delete (spam removal) |
 | POST | `/api/tickets/{id}/merge` | Agent/Admin | Merge this ticket into another (body: `{ targetTicketNumber }`) |
 | POST | `/api/tickets/merge` | Agent/Admin | Merge several tickets into one, all or nothing (body: `{ sourceTicketIds, targetTicketNumber }`; max 50 sources) |

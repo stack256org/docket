@@ -10,6 +10,7 @@ import { and, asc, desc, eq, gt, lt, or } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { ReplySeenLabel } from "@/components/agent/reply-seen-label";
 import { TicketDetailRealtime } from "@/components/agent/ticket-detail-realtime";
 import { DeletableTicketAttachments } from "@/components/common/deletable-ticket-attachments";
 import { LocalDateTime } from "@/components/common/local-datetime";
@@ -725,6 +726,7 @@ export default async function AgentTicketDetailPage({
                           />
                         </div>
                       )}
+                      <ReplySeenLabel comment={comment} />
                     </div>
                     {!isCustomer && avatar}
                   </div>

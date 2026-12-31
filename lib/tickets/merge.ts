@@ -36,6 +36,7 @@ import {
 import { getTicketAttachmentBytes } from "@/lib/tickets/attachment-usage";
 import { ticketLinkKey } from "@/lib/tickets/links";
 import { resolveTicketPortalUrl } from "@/lib/tickets/portal-url";
+import { isPublicSupportReply } from "@/lib/tickets/reply-seen";
 import {
   CONCURRENT_CHANGE_MESSAGE,
   ConcurrentTicketChangeError,
@@ -134,7 +135,10 @@ export async function insertReplyUnlessMerged(
         return { status: "storage", check };
       }
     }
-    await tx.insert(ticketComments).values(comment);
+    await tx.insert(ticketComments).values({
+      ...comment,
+      customerSeenTracked: isPublicSupportReply(comment),
+    });
     if (attachments.length > 0) {
       await tx.insert(ticketAttachments).values(attachments);
     }

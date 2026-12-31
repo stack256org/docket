@@ -1,0 +1,2 @@
+ALTER TABLE "ticket_comments" ADD COLUMN "customer_seen_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "ticket_comments" ADD COLUMN "customer_seen_tracked" boolean DEFAULT false NOT NULL;

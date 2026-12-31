@@ -7,6 +7,19 @@ Notable changes to Docket. The format follows
 Docket is below 1.0.0, so a minor version bump can still contain a breaking change.
 Anything needing manual work on upgrade is called out under **Upgrade notes**.
 
+## [0.14.0] - 2026-12-31
+
+### Added
+
+- **Agents can see whether the customer has seen a reply.** Each public agent reply shows **Seen · date and time** or **Sent · Not seen yet**, and the ticket list shows **Seen** or **Not seen** on open tickets whose newest public message is an agent reply. A reply counts as seen once the newest support reply not yet seen has been on screen in the portal for 2 seconds; opening the ticket is not enough, and this is not an email open receipt. The customer is shown nothing.
+- **`POST /api/v1/tickets/:id/seen`** lets an integrator that shows replies in its own product report what the customer saw. Body `{ "commentId": "..." }`, answers `{ "seen": <number> }`, and is safe to repeat. It is in the Postman collection, the OpenAPI document and `docs/api.md`.
+
+### Upgrade notes
+
+- **Migration 0023 must run before the new version serves traffic.** It adds `customer_seen_at` and `customer_seen_tracked` to `ticket_comments`, both additive. The default `DOCKET_ROLE=all` and the compose `migrate` step apply it on start. If you set `DOCKET_RUN_MIGRATIONS=false` or run `DOCKET_ROLE=app` on its own, run `DOCKET_ROLE=migrate` (or `pnpm db:migrate`) first.
+- Replies written before the upgrade show no label until the customer sees the newest support reply on the ticket.
+- **If your own product shows replies to customers, it must call `POST /api/v1/tickets/:id/seen`.** Docket only sees views on its own portal. Without that call, replies your customers read in your product stay **Sent · Not seen yet** in Docket.
+
 ## [0.13.0] - 2026-12-24
 
 ### Added
@@ -472,7 +485,8 @@ Replying by email, satisfaction ratings after a request is closed, a spreadsheet
 of the request list itself, one-click deploy buttons, and attachments and webhooks in the
 public API. See the Roadmap in the README.
 
-[Unreleased]: https://github.com/stack256org/docket/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/stack256org/docket/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/stack256org/docket/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/stack256org/docket/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/stack256org/docket/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/stack256org/docket/compare/v0.10.0...v0.11.0

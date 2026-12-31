@@ -543,6 +543,70 @@ export function buildOpenApiSpec(baseUrl: string): Record<string, unknown> {
           },
         },
       },
+      "/api/v1/tickets/{id}/seen": {
+        post: {
+          tags: ["Tickets"],
+          operationId: "markTicketRepliesSeen",
+          summary: "Report that the customer saw a reply",
+          description:
+            "For an integrator that shows replies inside its own product: report the newest support reply the customer was actually shown, so agents see it as `Seen`. That reply and every earlier support reply on the ticket are marked; later ones are not. The first seen time is kept, so repeating the call is safe and answers `0`. Call it only when the customer themselves has the reply on screen.",
+          parameters: [{ $ref: "#/components/parameters/TicketId" }],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["commentId"],
+                  properties: {
+                    commentId: {
+                      type: "string",
+                      description:
+                        "Id of the newest support reply shown, from `GET /tickets/{id}/comments`.",
+                    },
+                  },
+                },
+                example: { commentId: "ckv2b3c4d5e6f7g" },
+              },
+            },
+          },
+          responses: {
+            "200": {
+              description: "How many replies were newly marked.",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    required: ["seen"],
+                    properties: { seen: { type: "integer" } },
+                  },
+                  example: { seen: 1 },
+                },
+              },
+            },
+            "400": {
+              description: "Invalid JSON, or `commentId` is missing.",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/Error" },
+                  example: { error: "Field 'commentId' is required." },
+                },
+              },
+            },
+            "401": { $ref: "#/components/responses/Unauthorized" },
+            "404": {
+              description:
+                "No such ticket, or `commentId` is not a public support reply on it.",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/Error" },
+                  example: { error: "Not found." },
+                },
+              },
+            },
+          },
+        },
+      },
       "/api/v1/tickets/{id}/status": {
         patch: {
           tags: ["Tickets"],

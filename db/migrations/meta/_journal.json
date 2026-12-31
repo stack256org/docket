@@ -162,6 +162,13 @@
       "when": 1798007437063,
       "tag": "0022_productive_nova",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798707674655,
+      "tag": "0023_wakeful_grey_gargoyle",
+      "breakpoints": true
     }
   ]
 }

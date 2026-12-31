@@ -286,6 +286,8 @@ ticket_comments
 ├── author_role       text NOT NULL    ← 'customer' | 'agent' | 'admin'
 ├── content           text NOT NULL
 ├── is_internal       boolean NOT NULL DEFAULT false
+├── customer_seen_at  timestamp with time zone, nullable   ← first time the customer saw this support reply
+├── customer_seen_tracked boolean NOT NULL DEFAULT false   ← true on public agent/admin replies since 0.14.0
 ├── created_at        timestamp with time zone NOT NULL DEFAULT NOW()
 └── updated_at        timestamp with time zone NOT NULL DEFAULT NOW()
 
