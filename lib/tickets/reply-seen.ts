@@ -1,4 +1,14 @@
-import { and, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  lte,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import { ADMIN_ROLE, AGENT_ROLE } from "@/config/platform";
 import { ticketComments, tickets } from "@/db/schema";
 import { db } from "@/lib/db";
@@ -7,6 +17,9 @@ import { publishTicketSeen } from "@/lib/realtime";
 export type ReplySeenState = "seen" | "not-seen" | "none";
 
 const SUPPORT_ROLES = [AGENT_ROLE, ADMIN_ROLE];
+
+/** The most reply ids one portal report may carry. */
+export const MAX_SHOWN_REPLY_IDS = 100;
 
 /** A reply the customer can read that came from the support team. */
 export function isPublicSupportReply(comment: {
@@ -31,16 +44,32 @@ export function replySeenState(comment: {
   return comment.customerSeenTracked ? "not-seen" : "none";
 }
 
-/** Records that the customer was shown the support reply `commentId`, and so
- * every earlier one on the ticket. Later replies are left alone: they may have
- * arrived after the page was rendered. The first seen time is never
- * overwritten, and nothing else about the ticket changes.
+/** The replies the portal page still has to report: its public support replies
+ * not yet seen, oldest first as given, limited to the newest ones. */
+export function unseenSupportReplyIds(
+  comments: {
+    id: string;
+    authorRole: string;
+    isInternal: boolean;
+    customerSeenAt: Date | null;
+  }[]
+): string[] {
+  return comments
+    .filter((c) => isPublicSupportReply(c) && !c.customerSeenAt)
+    .map((c) => c.id)
+    .slice(-MAX_SHOWN_REPLY_IDS);
+}
+
+/** Stamps the unseen public support replies on the ticket that match `which`.
+ * The first seen time is never overwritten, and nothing else about the ticket
+ * changes.
  *
- * Returns how many replies were newly stamped, or null when `commentId` is not
- * a public support reply on this ticket. */
-export async function markRepliesSeen(
+ * Returns how many replies were newly stamped, or null when no public support
+ * reply on this ticket matches `reported`. */
+async function stampSeen(
   ticketId: string,
-  commentId: string
+  reported: SQL,
+  which: SQL
 ): Promise<number | null> {
   const supportReplyOnTicket = [
     eq(ticketComments.ticketId, ticketId),
@@ -48,12 +77,12 @@ export async function markRepliesSeen(
     inArray(ticketComments.authorRole, SUPPORT_ROLES),
   ];
 
-  const [anchor] = await db
+  const [found] = await db
     .select({ id: ticketComments.id })
     .from(ticketComments)
-    .where(and(eq(ticketComments.id, commentId), ...supportReplyOnTicket))
+    .where(and(reported, ...supportReplyOnTicket))
     .limit(1);
-  if (!anchor) {
+  if (!found) {
     return null;
   }
 
@@ -61,16 +90,7 @@ export async function markRepliesSeen(
     .update(ticketComments)
     .set({ customerSeenAt: sql`now()` })
     .where(
-      and(
-        ...supportReplyOnTicket,
-        isNull(ticketComments.customerSeenAt),
-        // Compared inside SQL: a JS Date would drop the microseconds and could
-        // miss the reported reply itself.
-        lte(
-          ticketComments.createdAt,
-          sql`(select ${ticketComments.createdAt} from ${ticketComments} where ${ticketComments.id} = ${commentId})`
-        )
-      )
+      and(...supportReplyOnTicket, isNull(ticketComments.customerSeenAt), which)
     )
     .returning({ id: ticketComments.id });
 
@@ -80,6 +100,36 @@ export async function markRepliesSeen(
     );
   }
   return stamped.length;
+}
+
+/** For the public API: the customer was shown the support reply `commentId`,
+ * and so every earlier one on the ticket. Later replies are left alone: they
+ * may have arrived after the integrator's page was rendered. */
+export function markRepliesSeen(
+  ticketId: string,
+  commentId: string
+): Promise<number | null> {
+  return stampSeen(
+    ticketId,
+    eq(ticketComments.id, commentId),
+    // Compared inside SQL: a JS Date would drop the microseconds and could
+    // miss the reported reply itself.
+    lte(
+      ticketComments.createdAt,
+      sql`(select ${ticketComments.createdAt} from ${ticketComments} where ${ticketComments.id} = ${commentId})`
+    )
+  );
+}
+
+/** For the portal: stamps only the replies its page rendered. Going by date
+ * would also stamp older replies that a merge moved in while the tab was open,
+ * which the customer was never shown. */
+export function markShownRepliesSeen(
+  ticketId: string,
+  commentIds: string[]
+): Promise<number | null> {
+  const shown = inArray(ticketComments.id, commentIds);
+  return stampSeen(ticketId, shown, shown);
 }
 
 /** Drives the Seen / Not seen label on the /tickets list: only tickets whose

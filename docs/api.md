@@ -390,12 +390,14 @@ posted more than 60 replies in a minute.
 
 ## `POST /api/v1/tickets/:id/seen`
 
-For an integrator that shows replies inside its own product: report the newest
-support reply the customer was actually shown, so agents see **Seen** under it in
-Docket. That reply and every earlier support reply on the ticket are marked.
-Later ones are not, so a reply that arrives after your page was rendered stays
-"Not seen yet". Call it only when the customer themselves has the reply on
-screen, not on prefetch, and not while your own staff are viewing as them.
+If your own product shows replies to customers, you must call this: Docket only
+sees views on its own portal, so replies read in your product otherwise stay
+**Sent · Not seen yet**. Report the newest support reply the customer was
+actually shown, so agents see **Seen** under it in Docket. That reply and every
+earlier support reply on the ticket are marked. Later ones are not, so a reply
+that arrives after your page was rendered stays "Not seen yet". Call it only
+when the customer themselves has the reply on screen, not on prefetch, and not
+while your own staff are viewing as them.
 
 **Body** (JSON):
 

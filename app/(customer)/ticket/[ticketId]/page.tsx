@@ -30,7 +30,7 @@ import { getTicketCategories, getTicketStatuses } from "@/lib/ticket-config";
 import { COLOR_BADGE } from "@/lib/tickets";
 import { resolveAttachmentLimits } from "@/lib/tickets/attachment-limits";
 import { resolveCustomerTicket } from "@/lib/tickets/merge";
-import { isPublicSupportReply } from "@/lib/tickets/reply-seen";
+import { unseenSupportReplyIds } from "@/lib/tickets/reply-seen";
 import { replyElementId } from "@/lib/tickets/report-when-seen";
 import { getInitials } from "@/lib/utils";
 import { ReplyForm } from "./reply-form";
@@ -135,7 +135,7 @@ export default async function TicketDetailPage({
     )
     .orderBy(asc(ticketComments.createdAt));
 
-  const newestSupportReplyId = comments.findLast(isPublicSupportReply)?.id;
+  const unseenReplyIds = unseenSupportReplyIds(comments);
 
   // Fetch all attachments for this ticket
   const attachments = await db
@@ -178,9 +178,9 @@ export default async function TicketDetailPage({
   return (
     <div className="min-h-screen bg-public">
       <TicketRealtime ticketId={ticket.id} token={token} />
-      {newestSupportReplyId && (
+      {unseenReplyIds.length > 0 && (
         <SeenReporter
-          commentId={newestSupportReplyId}
+          commentIds={unseenReplyIds}
           ticketId={ticket.id}
           token={token}
         />

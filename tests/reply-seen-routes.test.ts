@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // (key). The stamping rules live in reply-seen.test.ts.
 
 const markRepliesSeen = vi.fn();
+const markShownRepliesSeen = vi.fn();
 const checkRateLimit = vi.fn();
 const forwardMergedTicket = vi.fn();
 const resolveMergedTicketId = vi.fn();
@@ -12,9 +13,12 @@ const getTicketAgent = vi.fn();
 const requireApiKey = vi.fn();
 let ticketRows: { id: string }[] = [];
 
-vi.mock("@/lib/tickets/reply-seen", () => ({
+vi.mock("@/lib/tickets/reply-seen", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/tickets/reply-seen")>()),
   markRepliesSeen: (...args: unknown[]) => markRepliesSeen(...args),
+  markShownRepliesSeen: (...args: unknown[]) => markShownRepliesSeen(...args),
 }));
+vi.mock("@/lib/realtime", () => ({ publishTicketSeen: vi.fn() }));
 vi.mock("@/lib/tickets/merge", () => ({
   forwardMergedTicket: (...args: unknown[]) => forwardMergedTicket(...args),
   resolveMergedTicketId: (...args: unknown[]) => resolveMergedTicketId(...args),
@@ -62,11 +66,12 @@ async function api(body: unknown, id = "t1") {
   );
 }
 
-const valid = { token: "tok", commentId: "c1" };
+const valid = { token: "tok", commentIds: ["c1", "c2"] };
 
 beforeEach(() => {
   ticketRows = [{ id: "t1" }];
   markRepliesSeen.mockReset().mockResolvedValue(1);
+  markShownRepliesSeen.mockReset().mockResolvedValue(1);
   checkRateLimit.mockReset().mockResolvedValue({ allowed: true });
   forwardMergedTicket
     .mockReset()
@@ -87,7 +92,8 @@ describe("POST /api/tickets/[id]/seen", () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ seen: 1 });
-    expect(markRepliesSeen).toHaveBeenCalledWith("t1", "c1");
+    expect(markShownRepliesSeen).toHaveBeenCalledWith("t1", ["c1", "c2"]);
+    expect(markRepliesSeen).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -95,12 +101,37 @@ describe("POST /api/tickets/[id]/seen", () => {
     ["null"],
     [{}],
     [{ token: "tok" }],
-    [{ commentId: "c1" }],
+    [{ commentIds: ["c1"] }],
+    [{ token: "tok", commentId: "c1" }],
+    [{ token: "tok", commentIds: "c1" }],
+    [{ token: "tok", commentIds: [] }],
+    [{ token: "tok", commentIds: ["c1", ""] }],
+    [{ token: "tok", commentIds: ["c1", 7] }],
   ])("answers 400 for the body %j", async (body) => {
     const response = await portal(body);
 
     expect(response.status).toBe(400);
-    expect(markRepliesSeen).not.toHaveBeenCalled();
+    expect(markShownRepliesSeen).not.toHaveBeenCalled();
+  });
+
+  it("takes as many ids as the page may send and no more", async () => {
+    const { MAX_SHOWN_REPLY_IDS } = await import("@/lib/tickets/reply-seen");
+    const ids = (count: number) =>
+      Array.from({ length: count }, (_, i) => `c${i}`);
+
+    const full = await portal({
+      token: "tok",
+      commentIds: ids(MAX_SHOWN_REPLY_IDS),
+    });
+    expect(full.status).toBe(200);
+
+    markShownRepliesSeen.mockClear();
+    const over = await portal({
+      token: "tok",
+      commentIds: ids(MAX_SHOWN_REPLY_IDS + 1),
+    });
+    expect(over.status).toBe(400);
+    expect(markShownRepliesSeen).not.toHaveBeenCalled();
   });
 
   it("is rate limited per client", async () => {
@@ -112,7 +143,7 @@ describe("POST /api/tickets/[id]/seen", () => {
     expect(checkRateLimit).toHaveBeenCalledWith(
       expect.objectContaining({ action: "ticket_seen", key: "1.2.3.4" })
     );
-    expect(markRepliesSeen).not.toHaveBeenCalled();
+    expect(markShownRepliesSeen).not.toHaveBeenCalled();
   });
 
   it("refuses a wrong token", async () => {
@@ -121,7 +152,7 @@ describe("POST /api/tickets/[id]/seen", () => {
     const response = await portal(valid);
 
     expect(response.status).toBe(404);
-    expect(markRepliesSeen).not.toHaveBeenCalled();
+    expect(markShownRepliesSeen).not.toHaveBeenCalled();
   });
 
   it("stamps nothing for a signed-in agent", async () => {
@@ -131,7 +162,7 @@ describe("POST /api/tickets/[id]/seen", () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ seen: 0 });
-    expect(markRepliesSeen).not.toHaveBeenCalled();
+    expect(markShownRepliesSeen).not.toHaveBeenCalled();
   });
 
   it("forwards a merged ticket", async () => {
@@ -141,17 +172,17 @@ describe("POST /api/tickets/[id]/seen", () => {
     await portal(valid);
 
     expect(forwardMergedTicket).toHaveBeenCalledWith("t1", "tok");
-    expect(markRepliesSeen).toHaveBeenCalledWith("t2", "c1");
+    expect(markShownRepliesSeen).toHaveBeenCalledWith("t2", ["c1", "c2"]);
   });
 
   it("answers 404 for a comment that is not a support reply there", async () => {
-    markRepliesSeen.mockResolvedValue(null);
+    markShownRepliesSeen.mockResolvedValue(null);
 
     expect((await portal(valid)).status).toBe(404);
   });
 
   it("answers 500 without leaking the error", async () => {
-    markRepliesSeen.mockRejectedValue(new Error("secret db detail"));
+    markShownRepliesSeen.mockRejectedValue(new Error("secret db detail"));
     const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
     const response = await portal(valid);

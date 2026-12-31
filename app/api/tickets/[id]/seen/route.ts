@@ -6,30 +6,38 @@ import { db } from "@/lib/db";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { getTicketAgent } from "@/lib/tickets/agent-session";
 import { forwardMergedTicket } from "@/lib/tickets/merge";
-import { markRepliesSeen } from "@/lib/tickets/reply-seen";
+import {
+  MAX_SHOWN_REPLY_IDS,
+  markShownRepliesSeen,
+} from "@/lib/tickets/reply-seen";
 
-// POST /api/tickets/:id/seen — the customer portal reports the newest support
-// reply it has had on screen. Token-gated like the other customer routes.
+function isReplyIdList(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.length <= MAX_SHOWN_REPLY_IDS &&
+    value.every((id) => typeof id === "string" && id.length > 0)
+  );
+}
+
+// POST /api/tickets/:id/seen — the customer portal reports the unseen support
+// replies its page rendered, once the newest of them has been on screen.
+// Token-gated like the other customer routes.
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id: requestedTicketId } = await params;
 
-  let body: { token?: unknown; commentId?: unknown };
+  let body: { token?: unknown; commentIds?: unknown };
   try {
     // `?? {}`: a literal `null` body would otherwise crash on body.token.
     body = ((await request.json()) as typeof body | null) ?? {};
   } catch {
     return NextResponse.json({ error: "Invalid request." }, { status: 400 });
   }
-  const { token: rawToken, commentId } = body;
-  if (
-    typeof rawToken !== "string" ||
-    !rawToken ||
-    typeof commentId !== "string" ||
-    !commentId
-  ) {
+  const { token: rawToken, commentIds } = body;
+  if (typeof rawToken !== "string" || !rawToken || !isReplyIdList(commentIds)) {
     return NextResponse.json({ error: "Invalid request." }, { status: 400 });
   }
 
@@ -68,7 +76,7 @@ export async function POST(
       return NextResponse.json({ seen: 0 });
     }
 
-    const seen = await markRepliesSeen(ticket.id, commentId);
+    const seen = await markShownRepliesSeen(ticket.id, commentIds);
     if (seen === null) {
       return NextResponse.json({ error: "Reply not found." }, { status: 404 });
     }
