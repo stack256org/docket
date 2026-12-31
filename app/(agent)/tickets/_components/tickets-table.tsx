@@ -52,6 +52,7 @@ interface Row {
   /** Numbers of tickets linked to this one (either direction). */
   linkedTicketNumbers: number[];
   priority: string;
+  replySeen?: "seen" | "not-seen";
   slaSnapshot: SlaSnapshot;
   status: string;
   subject: string;
@@ -507,7 +508,7 @@ export function TicketsTable({
                     />
                   </button>
                 </th>
-                <th className="text-left px-4 py-3 text-xs font-medium text-base-content-muted uppercase tracking-wide w-56">
+                <th className="text-left px-4 py-3 text-xs font-medium text-base-content-muted uppercase tracking-wide w-64">
                   Subject
                 </th>
                 {visibleColumns.map((c) => {

@@ -115,6 +115,15 @@ See [file-uploads.md](./file-uploads.md) for attachment validation details.
 - Submit button: "Send Reply".
 - After submit: the new comment appears inline without a full page reload.
 
+### Read Receipts
+
+The page tells Docket when the customer has had the newest support reply on screen, so agents see it as "Seen" ([tickets.md § Reply "Seen" status](./tickets.md#reply-seen-status)). The customer sees nothing.
+
+- Sent from the browser once that reply has been on screen in a visible tab for 2 seconds in total. Opening the page without scrolling down to the reply records nothing. "On screen" means at least half of the reply is showing, or, for a reply taller than that allows, it fills at least half the window.
+- Never sent during server rendering, so a mail scanner that prefetches the link records nothing.
+- Sent again only when a live refresh brings a newer reply. A failed request is silent and may be retried the next time the reply comes back on screen or the tab becomes visible.
+- `POST /api/tickets/{id}/seen` with `{ token, commentId }`: token-gated, rate limited to 20 requests per 10 minutes per client, and a merged ticket forwards. A request that carries a signed-in agent or admin session records nothing, so trying a portal link does not count as the customer.
+
 ### Close Ticket
 
 - "Close this ticket" button shown when status is `open` or `in_progress`.

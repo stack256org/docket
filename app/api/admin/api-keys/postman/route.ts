@@ -38,6 +38,7 @@ export async function GET(request: NextRequest) {
       },
       { key: "ticket_id", value: "", type: "string" },
       { key: "attachment_id", value: "", type: "string" },
+      { key: "comment_id", value: "", type: "string" },
       { key: "customer_email", value: "jane@example.com", type: "string" },
     ],
     item: [
@@ -186,6 +187,24 @@ export async function GET(request: NextRequest) {
             raw: "{{base_url}}/api/v1/tickets/{{ticket_id}}/comments",
             host: ["{{base_url}}"],
             path: ["api", "v1", "tickets", "{{ticket_id}}", "comments"],
+          },
+        },
+      },
+      {
+        name: "Mark Replies Seen",
+        request: {
+          description:
+            "Report the newest support reply the customer was shown (`comment_id`, from Get Ticket Comments). Safe to repeat.",
+          method: "POST",
+          header: [{ key: "Content-Type", value: "application/json" }],
+          body: {
+            mode: "raw",
+            raw: JSON.stringify({ commentId: "{{comment_id}}" }, null, 2),
+          },
+          url: {
+            raw: "{{base_url}}/api/v1/tickets/{{ticket_id}}/seen",
+            host: ["{{base_url}}"],
+            path: ["api", "v1", "tickets", "{{ticket_id}}", "seen"],
           },
         },
       },

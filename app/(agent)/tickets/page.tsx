@@ -34,6 +34,7 @@ import {
 } from "@/lib/ticket-config";
 import { getLinkedTicketNumbers } from "@/lib/tickets/links";
 import { getDraftMarkers } from "@/lib/tickets/reply-drafts";
+import { getReplySeenMarkers } from "@/lib/tickets/reply-seen";
 import {
   buildTicketsWhereClause,
   parseTicketListSort,
@@ -323,6 +324,7 @@ async function TicketsResults({
     linkedByTicket,
     ticketActions,
     platformSettings,
+    replySeenMarkers,
   ] = await Promise.all([
     visibleColumnIds.has("tags")
       ? getTicketTagsForTickets(ticketIds)
@@ -346,6 +348,9 @@ async function TicketsResults({
     getLinkedTicketNumbers(ticketIds),
     getTicketActionSettings(),
     getPlatformSettings(),
+    getReplySeenMarkers(
+      rows.filter((r) => !statusMap[r.status]?.isClosedState).map((r) => r.id)
+    ),
   ]);
   const updatedByTicket = Object.fromEntries(
     updatedByRows.map((r) => [r.ticketId, r.actorName])
@@ -358,6 +363,7 @@ async function TicketsResults({
     ...r,
     tags: tagsByTicket[r.id] ?? [],
     hasDraft: draftMarkers.mine.has(r.id),
+    replySeen: replySeenMarkers.get(r.id),
     linkedTicketNumbers: linkedByTicket[r.id] ?? [],
     updatedByName: updatedByTicket[r.id] ?? null,
     slaSnapshot: computeSlaSnapshot(

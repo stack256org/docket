@@ -16,6 +16,7 @@ the page to see new data.
 |------|-------|---------|
 | `/tickets` (agent list) | `ticket.created` | A customer submits a new ticket |
 | `/tickets/{ticketNumber}` (agent detail) | `comment.created` | Anyone posts a new comment on that ticket — customer reply, agent reply, or internal note |
+| `/tickets/{ticketNumber}` (agent detail) | `ticket.seen` | The customer is recorded as having seen a support reply, so the reply's "Seen" label appears. The customer page does not listen for it |
 | `/ticket/{id}` (customer detail) | `comment.created` | Anyone posts a new **public** comment on that ticket (internal notes are still delivered — see Security below — but the page only re-fetches comments the customer API already excludes internal notes from) |
 
 All are soft `router.refresh()` calls (a Next.js RSC refetch, not a hard
@@ -60,14 +61,14 @@ needed for existing installs.
 
 | Piece | File |
 |-------|------|
-| Server publish helpers | `lib/realtime.ts` (`publishTicketCreated`, `publishTicketCommentCreated`, `isRealtimeConfigured`, `authorizeChannel`) |
+| Server publish helpers | `lib/realtime.ts` (`publishTicketCreated`, `publishTicketCommentCreated`, `publishTicketSeen`, `isRealtimeConfigured`, `authorizeChannel`) |
 | Channel auth endpoint | `app/api/pusher/auth/route.ts` — **not** covered by the proxy matcher (`proxy.ts`), because it must serve both agent/admin (session) and customer (token, no session) callers. Does its own branching auth check — see Security below. |
 | Agent client | `lib/pusher-browser.ts`'s `getPusherClient()` — session-authenticated, cached singleton per tab |
 | Customer client | `lib/pusher-browser.ts`'s `getPusherClientForCustomer(token)` — token-authenticated, a fresh (uncached) client per mount, since a customer can navigate between sibling tickets each with a different token |
 | Agent list subscriber | `components/agent/tickets-list-realtime.tsx`, mounted in `app/(agent)/tickets/page.tsx` |
 | Agent detail subscriber | `components/agent/ticket-detail-realtime.tsx`, mounted in `app/(agent)/tickets/[ticketNumber]/page.tsx` |
 | Customer detail subscriber | `app/(customer)/ticket/[ticketId]/ticket-realtime.tsx`, mounted in the customer ticket page |
-| Publish call sites | `POST /api/tickets` (ticket creation) and `POST /api/tickets/[id]/comments` (any comment) |
+| Publish call sites | `POST /api/tickets` (ticket creation) and `POST /api/tickets/[id]/comments` (any comment); `lib/tickets/reply-seen.ts` (a reply newly seen) |
 
 **Channels used:**
 

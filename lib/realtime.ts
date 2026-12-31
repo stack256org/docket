@@ -50,6 +50,13 @@ export async function publishTicketCommentCreated(
   await c?.trigger(`private-ticket-${ticketId}`, "comment.created", {});
 }
 
+/** Notify agents viewing this ticket that the customer has now seen one or
+ * more support replies. */
+export async function publishTicketSeen(ticketId: string): Promise<void> {
+  const c = await getClient();
+  await c?.trigger(`private-ticket-${ticketId}`, "ticket.seen", {});
+}
+
 /** Notify viewers that the ticket's AI summary finished, failed, or was
  * edited so their page re-fetches it. */
 export async function publishTicketSummaryUpdated(

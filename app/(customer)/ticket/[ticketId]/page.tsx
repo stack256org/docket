@@ -30,8 +30,11 @@ import { getTicketCategories, getTicketStatuses } from "@/lib/ticket-config";
 import { COLOR_BADGE } from "@/lib/tickets";
 import { resolveAttachmentLimits } from "@/lib/tickets/attachment-limits";
 import { resolveCustomerTicket } from "@/lib/tickets/merge";
+import { isPublicSupportReply } from "@/lib/tickets/reply-seen";
+import { replyElementId } from "@/lib/tickets/report-when-seen";
 import { getInitials } from "@/lib/utils";
 import { ReplyForm } from "./reply-form";
+import { SeenReporter } from "./seen-reporter";
 import { TicketActions } from "./ticket-actions";
 import { TicketRealtime } from "./ticket-realtime";
 
@@ -132,6 +135,8 @@ export default async function TicketDetailPage({
     )
     .orderBy(asc(ticketComments.createdAt));
 
+  const newestSupportReplyId = comments.findLast(isPublicSupportReply)?.id;
+
   // Fetch all attachments for this ticket
   const attachments = await db
     .select()
@@ -173,6 +178,13 @@ export default async function TicketDetailPage({
   return (
     <div className="min-h-screen bg-public">
       <TicketRealtime ticketId={ticket.id} token={token} />
+      {newestSupportReplyId && (
+        <SeenReporter
+          commentId={newestSupportReplyId}
+          ticketId={ticket.id}
+          token={token}
+        />
+      )}
       {/* Header */}
       <header className="bg-white/80 backdrop-blur-sm border-b border-sand sticky top-0 z-10">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
@@ -353,6 +365,7 @@ export default async function TicketDetailPage({
                           ? "bg-white border-sand"
                           : "bg-cream border-sand"
                       }`}
+                      id={replyElementId(comment.id)}
                     >
                       <div className="flex items-center flex-wrap gap-x-2 gap-y-1 mb-2">
                         {isAgent && (

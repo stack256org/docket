@@ -98,6 +98,13 @@ export const ticketComments = pgTable(
     authorRole: text("author_role").notNull(),
     content: text("content").notNull(),
     isInternal: boolean("is_internal").notNull().default(false),
+    // When the customer first had this support reply on screen
+    // (lib/tickets/reply-seen.ts). `customerSeenTracked` is false on replies
+    // written before tracking existed, so they never claim "Not seen yet".
+    customerSeenAt: timestamp("customer_seen_at", { withTimezone: true }),
+    customerSeenTracked: boolean("customer_seen_tracked")
+      .notNull()
+      .default(false),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
